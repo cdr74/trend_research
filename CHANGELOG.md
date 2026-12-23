@@ -5,6 +5,14 @@ All notable changes to the Trend Horizon Radar platform will be documented in th
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.1](https://github.com/cdr74/trend_research/compare/v0.12.0...v0.12.1) (2026-12-23)
+
+
+### Documentation
+
+* **agents:** add mandatory pre-commit documentation parity gate (Ref: ADR-0030, Backlog M15) ([8dca349](https://github.com/cdr74/trend_research/commit/8dca34922f9eba4015d27138a9d1ee415cff9cb4))
+* **radar:** sync README, user guide, architecture, and ADR-0030 with v0.12.0 UI and maturity gating (Ref: ADR-0030, Backlog M15) ([119ff8c](https://github.com/cdr74/trend_research/commit/119ff8c857cf7843c8389cfae68119b41dda5d6e))
+
 ## [0.12.0](https://github.com/cdr74/trend_research/compare/v0.11.0...v0.12.0) (2026-12-23)
 
 
