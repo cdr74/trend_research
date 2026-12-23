@@ -5,6 +5,13 @@ All notable changes to the Trend Horizon Radar platform will be documented in th
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0](https://github.com/cdr74/trend_research/compare/v0.11.0...v0.12.0) (2026-12-23)
+
+
+### Features
+
+* **radar:** unify cross-run themes, enforce maturity gating, and add macro theme-pillar-ring UI collapse (Ref: ADR-0030, Backlog M15) ([e4f9275](https://github.com/cdr74/trend_research/commit/e4f9275d0135fd7e27eff7c87759a627e50c27a1))
+
 ## [0.11.0](https://github.com/cdr74/trend_research/compare/v0.10.0...v0.11.0) (2026-11-03)
 
 
