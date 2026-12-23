@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import Sequence
 
+from radar.core.config import settings
 from radar.core.models import (
     ExtractedInnovation,
     QualifiedSignal,
@@ -57,9 +58,11 @@ class DeepExtractor:
         self,
         provider: LLMProvider,
         system_prompt: str = DEFAULT_EXTRACTOR_SYSTEM_PROMPT,
+        max_concurrency: int = settings.llm_max_concurrency,
     ) -> None:
         self.provider = provider
         self.system_prompt = system_prompt
+        self.max_concurrency = max(1, max_concurrency)
 
     def _build_prompt(self, payload: SourcePayload) -> str:
         """Construct a structured extraction prompt from an ingested payload."""
@@ -122,8 +125,25 @@ class DeepExtractor:
         )
 
     async def extract_batch(
-        self, signals: Sequence[QualifiedSignal | SourcePayload]
+        self,
+        signals: Sequence[QualifiedSignal | SourcePayload],
+        *,
+        continue_on_error: bool = False,
     ) -> list[SignalDossier]:
-        """Extract dossiers across a batch of signals concurrently."""
-        tasks = [self.extract(s) for s in signals]
-        return list(await asyncio.gather(*tasks))
+        """Extract dossiers across a batch of signals with bounded concurrency (ADR-0030)."""
+        semaphore = asyncio.Semaphore(self.max_concurrency)
+
+        async def _guarded_extract(sig: QualifiedSignal | SourcePayload) -> SignalDossier | None:
+            async with semaphore:
+                try:
+                    return await self.extract(sig)
+                except Exception as exc:
+                    if not continue_on_error:
+                        raise
+                    payload = sig.payload if isinstance(sig, QualifiedSignal) else sig
+                    logger.warning("Stage 2 extraction failed for '%s': %s", payload.title, exc)
+                    return None
+
+        tasks = [_guarded_extract(s) for s in signals]
+        results = await asyncio.gather(*tasks)
+        return [d for d in results if d is not None]

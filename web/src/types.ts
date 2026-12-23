@@ -18,6 +18,8 @@ export type LifecycleStage = "Emerging" | "Consolidated" | "Fading";
 
 export type TrackType = "testing" | "evaluation";
 
+export type GranularityMode = "themes" | "exemplars" | "all";
+
 export interface RadarItem {
   id: string;
   name: string;
@@ -42,10 +44,32 @@ export interface RadarItem {
   cluster_y?: number;
 }
 
+export interface ThemeBlip {
+  id: string;
+  topicName: string;
+  displayName: string;
+  recommended_ring: RadarRing;
+  category: QECategory;
+  categoryCounts: Partial<Record<QECategory, number>>;
+  track: TrackType | "mixed";
+  summary: string;
+  memberCount: number;
+  maxViability: number;
+  medianViability: number;
+  medianHype: number;
+  totalCorroboration: number;
+  cluster_x?: number;
+  cluster_y?: number;
+  canonicalMembers: RadarItem[];
+  allMembers: RadarItem[];
+  singleItem?: RadarItem;
+}
+
 export interface RadarData {
   radar_title: string;
   generated_at: string;
   rings: RadarRing[];
   categories: QECategory[];
+  topic_summaries?: Record<string, string>;
   items: RadarItem[];
 }

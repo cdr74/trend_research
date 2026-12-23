@@ -257,8 +257,10 @@ async def _run_evaluate(
     auto_start_db: bool = False,
     no_db: bool = False,
     db_available: bool | None = None,
+    hydrate_topics: bool = True,
+    continue_on_error: bool = False,
 ) -> list[SignalDossier]:
-    """Execute Stage 1 Sieve and Stage 2 Deep Extractor against pending signals."""
+    """Execute Stage 1 Sieve and Stage 2-4 DAG against pending signals."""
     console.print(
         f"[bold blue]Evaluating signals[/bold blue] (batch_size={batch_size}, mock={mock})"
     )
@@ -324,7 +326,10 @@ async def _run_evaluate(
     console.print(
         f"[cyan]Running Stage 2 Deep Extractor on {len(qualified_signals)} qualified signal(s)...[/cyan]"
     )
-    dossiers = await extractor.extract_batch(qualified_signals)
+    dossiers = await extractor.extract_batch(qualified_signals, continue_on_error=continue_on_error)
+    if not dossiers:
+        console.print("[yellow]Stage 2 extraction produced 0 dossiers.[/yellow]")
+        return []
 
     table = Table(
         title="Stage 2 Extracted Innovation Dossiers",
@@ -355,9 +360,68 @@ async def _run_evaluate(
         f"[bold green]Successfully extracted {len(dossiers)} innovation dossier(s).[/bold green]"
     )
 
-    # Stage 3 Topic Convergence & Wrapper Detection (Option 3B)
+    # Stage 3 Topic Convergence & Wrapper Detection (Option 3B + ADR-0030 Cross-Run Hydration)
     console.print("[cyan]Running Stage 3 pgvector Topic Convergence & Wrapper Detection...[/cyan]")
     convergence_engine = TopicConvergenceEngine(provider=provider)
+    if db_ready and hydrate_topics:
+        try:
+            from radar.core.models import EvidenceTier, LifecycleStage, TrackType, TrendTopic
+            from radar.db.repository import RadarRepository
+            from radar.db.session import get_db_session
+
+            async with get_db_session() as session:
+                repo = RadarRepository(session)
+                db_topics = await repo.get_all_topics()
+                db_dossiers = await repo.get_all_dossiers_with_embeddings()
+
+            hydrated_topics = [
+                TrendTopic(
+                    id=t.id,
+                    name=t.name,
+                    track=TrackType(t.track),
+                    category=QECategory(t.category),
+                    summary=t.summary,
+                    corroboration_count=t.corroboration_count,
+                    sources=list(t.sources or []),
+                    average_viability=t.average_viability,
+                    average_validity=t.average_validity,
+                    lifecycle_stage=LifecycleStage(t.lifecycle_stage),
+                    created_at=t.created_at,
+                )
+                for t in db_topics
+            ]
+            hydrated_dossiers = [
+                SignalDossier(
+                    id=d.id,
+                    source_id=d.source_id,
+                    topic_id=d.topic_id,
+                    topic_name=d.topic_name,
+                    name=d.name,
+                    track=TrackType(d.track),
+                    category=QECategory(d.category),
+                    source_url=d.source_url,
+                    evidence_tier=EvidenceTier(d.evidence_tier),
+                    is_qe_relevant=d.is_qe_relevant,
+                    key_innovation=d.key_innovation,
+                    technical_claims=list(d.technical_claims or []),
+                    adequacy_evidence=list(d.adequacy_evidence or []),
+                    has_reproducible_benchmark=d.has_reproducible_benchmark,
+                    has_open_source_repo=d.has_open_source_repo,
+                    is_superficial_wrapper=d.is_superficial_wrapper,
+                    extracted_at=d.extracted_at,
+                    embedding=list(d.embedding) if d.embedding is not None else None,
+                    engagement_metrics=dict(d.engagement_metrics or {}),
+                )
+                for d in db_dossiers
+            ]
+            if hydrated_topics:
+                convergence_engine.hydrate(hydrated_topics, hydrated_dossiers)
+                console.print(
+                    f"[dim]Hydrated {len(hydrated_topics)} persisted topic(s) and {len(hydrated_dossiers)} dossier(s) from PostgreSQL.[/dim]"
+                )
+        except Exception as e:
+            console.print(f"[yellow]Warning: Could not hydrate persisted topics: {e}[/yellow]")
+
     await convergence_engine.converge_batch(dossiers)
     topics = convergence_engine.get_all_topics()
 
@@ -394,7 +458,9 @@ async def _run_evaluate(
     )
     evaluator = MultiLensEvaluator(provider=provider)
     topic_map = {t.id: t for t in topics}
-    evaluations = await evaluator.evaluate_batch(dossiers, topics=topic_map)
+    evaluations = await evaluator.evaluate_batch(
+        dossiers, topics=topic_map, continue_on_error=continue_on_error
+    )
 
     eval_table = Table(
         title="Stage 3 Adversarial Committee Evaluations",
@@ -508,6 +574,11 @@ async def _run_evaluate(
                     if item.evaluation_id and item.evaluation_id in eval_id_map:
                         item.evaluation_id = eval_id_map[item.evaluation_id]
                     await repo.save_radar_item(item)
+                pruned_topics = await repo.delete_orphan_topics()
+                if pruned_topics:
+                    console.print(
+                        f"[dim]Removed {pruned_topics} orphaned duplicate topic cluster(s).[/dim]"
+                    )
             console.print(
                 f"[bold green]Persisted {len(topics)} topic(s), {len(dossiers)} dossier(s), and {len(radar_items)} radar item(s) to PostgreSQL.[/bold green]"
             )
@@ -892,6 +963,7 @@ async def _run_export(export_format: str, output: str, mock: bool = False) -> No
 
     db_items: list[Any] = []
     embeddings: list[list[float]] = []
+    topic_summaries: dict[str, str] = {}
 
     try:
         from radar.db.repository import RadarRepository
@@ -902,8 +974,9 @@ async def _run_export(export_format: str, output: str, mock: bool = False) -> No
             items_with_embeds = await repo.get_items_with_embeddings()
             db_items = [row[0] for row in items_with_embeds]
             embeddings = [
-                row[1] if row[1] is not None else [0.0] * 1536 for row in items_with_embeds
+                list(row[1]) if row[1] is not None else [0.0] * 1536 for row in items_with_embeds
             ]
+            topic_summaries = await repo.get_topic_summaries()
     except Exception as e:
         if mock or not db_items:
             console.print(
@@ -913,13 +986,23 @@ async def _run_export(export_format: str, output: str, mock: bool = False) -> No
             embeddings = [
                 [0.1 * i, 0.2 * (i % 3), 0.3 * (i % 2)] + [0.0] * 1533 for i in range(len(db_items))
             ]
+            topic_summaries = {
+                "Autonomous Browser & UI Agent Systems": "Autonomous browser-driving agents and deterministic DOM-invariant UI verification runtimes.",
+                "Automated Mutation Testing & Fault Injection": "Automated mutation synthesis and execution engines verifying test suite adequacy across language runtimes.",
+                "Model-Based & Spec-Driven Testing": "Specification-driven property testing and formal model synthesis validating invariants and API contracts.",
+                "Automated Failure Diagnosis & Self-Healing": "Production-grade root cause analysis, automated triage, and test repair for flaky and failing test executions.",
+                "LLM Red-Teaming & Security Verification": "Adversarial evaluation frameworks and security vulnerability testbeds for enterprise LLM applications.",
+            }
         else:
             console.print(f"[yellow]Could not fetch records from database: {e}[/yellow]")
 
     if db_items:
         from radar.pipeline.categorizer import RadarCategorizer
 
+        # Preserve exact item-to-embedding alignment across consolidation reordering (ADR-0030)
+        embed_by_id = {str(it.id): emb for it, emb in zip(db_items, embeddings, strict=False)}
         db_items = RadarCategorizer().consolidate_canonical_exemplars(db_items)
+        embeddings = [embed_by_id.get(str(it.id), [0.0] * 1536) for it in db_items]
 
     # Compute 2D spatial coordinates via UMAP / PCA
     from radar.presentation.projection import project_embeddings_to_2d
@@ -987,6 +1070,7 @@ async def _run_export(export_format: str, output: str, mock: bool = False) -> No
                 "Agent Systems",
                 "Governance & Evals",
             ],
+            "topic_summaries": topic_summaries,
             "items": item_dicts,
         }
         out_path.write_text(json.dumps(radar_bundle, indent=2), encoding="utf-8")
@@ -1689,6 +1773,186 @@ def sync(
             no_export=no_export,
             ui=ui,
             mock=mock,
+            auto_start_db=auto_start_db,
+            no_db=no_db,
+        )
+    )
+
+
+async def _run_reevaluate(
+    prune_low_traction: bool = True,
+    provider_name: str | None = None,
+    limit: int | None = None,
+    export_bundle: bool = True,
+    auto_start_db: bool = False,
+    no_db: bool = False,
+    provider_override: LLMProvider | None = None,
+    signals_override: list[SourcePayload] | None = None,
+) -> list[SignalDossier]:
+    """Re-sieve legacy corpus, unify fragmented themes, and re-evaluate signals (ADR-0030)."""
+    is_mock = provider_name == LLMProviderType.MOCK.value
+    provider = provider_override or (
+        get_llm_provider(LLMProviderType(provider_name)) if provider_name else get_llm_provider()
+    )
+
+    db_ready = await _ensure_db_ready(auto_start=auto_start_db, no_db=no_db, mock=is_mock)
+
+    all_payloads: list[SourcePayload] = []
+    if signals_override is not None:
+        all_payloads = list(signals_override)
+    elif db_ready:
+        from radar.db.repository import RadarRepository
+        from radar.db.session import get_db_session
+
+        async with get_db_session() as session:
+            repo = RadarRepository(session)
+            db_sources = await repo.get_all_ingested_sources()
+            for db_s in db_sources:
+                all_payloads.append(
+                    SourcePayload(
+                        id=db_s.id,
+                        source_type=SourceType(db_s.source_type),
+                        source_url=db_s.source_url,
+                        title=db_s.title,
+                        raw_content=db_s.raw_content,
+                        author=db_s.author,
+                        published_date=db_s.published_date,
+                        ingested_at=db_s.ingested_at,
+                        metadata=db_s.meta,
+                        engagement_metrics=db_s.engagement_metrics,
+                    )
+                )
+
+    if not all_payloads:
+        console.print("[yellow]No ingested signals available for re-evaluation.[/yellow]")
+        return []
+
+    console.print(
+        Panel.fit(
+            f"[bold magenta]Trend Horizon Radar: Corpus Re-Evaluation & Theme Unification[/bold magenta]\n"
+            f"[cyan]Total Ingested Signals:[/cyan] {len(all_payloads)}\n"
+            f"[cyan]Provider:[/cyan] {provider_name or type(provider).__name__} | "
+            f"[cyan]Prune Low-Traction:[/cyan] {prune_low_traction}",
+            border_style="magenta",
+        )
+    )
+
+    sieve = NoiseSieve()
+    qualified_payloads: list[SourcePayload] = []
+    dropped_urls: list[str] = []
+
+    for payload in all_payloads:
+        if payload.source_type == SourceType.ARXIV:
+            auth_wt = 1.3
+        elif payload.source_type == SourceType.RSS:
+            auth_wt = 1.25
+        elif payload.source_type == SourceType.MANUAL:
+            auth_wt = 1.5
+        elif payload.source_type == SourceType.COMMUNITY:
+            auth_wt = 0.85
+        else:
+            auth_wt = 1.1
+
+        res, qual = sieve.evaluate(payload, authority_weight=auth_wt)
+        if res.passed and qual is not None:
+            qualified_payloads.append(payload)
+        else:
+            dropped_urls.append(payload.source_url)
+
+    console.print(
+        f"[cyan]Stage 1 Re-Sieve:[/cyan] {len(qualified_payloads)} qualified, "
+        f"{len(dropped_urls)} dropped."
+    )
+
+    if prune_low_traction and dropped_urls and db_ready:
+        from radar.db.repository import RadarRepository
+        from radar.db.session import get_db_session
+
+        async with get_db_session() as session:
+            repo = RadarRepository(session)
+            deactivated = await repo.deactivate_radar_items_by_urls(dropped_urls)
+        console.print(
+            f"[yellow]Deactivated {deactivated} legacy low-traction/noisy radar item(s).[/yellow]"
+        )
+
+    if limit is not None and limit > 0 and len(qualified_payloads) > limit:
+        qualified_payloads.sort(
+            key=lambda p: (
+                p.engagement_metrics.get("stars", 0.0),
+                p.engagement_metrics.get("velocity", 0.0),
+            ),
+            reverse=True,
+        )
+        qualified_payloads = qualified_payloads[:limit]
+        console.print(f"[dim]Limiting re-evaluation pass to top {limit} signals.[/dim]")
+
+    dossiers = await _run_evaluate(
+        batch_size=len(qualified_payloads),
+        mock=is_mock,
+        provider_override=provider,
+        signals_override=qualified_payloads,
+        db_available=db_ready,
+        hydrate_topics=False,
+        continue_on_error=True,
+    )
+
+    if export_bundle:
+        await _run_export(export_format="json", output="web/public/radar.json", mock=is_mock)
+        await _run_export(export_format="json", output="data/export/radar.json", mock=is_mock)
+
+    return dossiers
+
+
+@main.command()
+@click.option(
+    "--prune-low-traction/--no-prune-low-traction",
+    default=True,
+    help="Deactivate legacy radar items that fail Stage 1 traction/relevance gates.",
+)
+@click.option(
+    "--provider",
+    "provider_name",
+    type=click.Choice(["mock", "agy", "gemini", "openai_compat", "ollama"]),
+    default=None,
+    help="Override LLM provider for re-evaluation.",
+)
+@click.option(
+    "--limit",
+    type=int,
+    default=None,
+    help="Optional cap on the number of top signals to re-evaluate.",
+)
+@click.option(
+    "--export/--no-export",
+    "export_bundle",
+    default=True,
+    help="Re-export web/public/radar.json and data/export/radar.json after completion.",
+)
+@click.option(
+    "--auto-start-db",
+    is_flag=True,
+    help="Auto-start database container without prompting if offline.",
+)
+@click.option(
+    "--no-db",
+    is_flag=True,
+    help="Skip database persistence and run in offline mode.",
+)
+def reevaluate(
+    prune_low_traction: bool,
+    provider_name: str | None,
+    limit: int | None,
+    export_bundle: bool,
+    auto_start_db: bool,
+    no_db: bool,
+) -> None:
+    """Prune legacy low-traction items, unify fragmented themes, and re-evaluate corpus (ADR-0030)."""
+    asyncio.run(
+        _run_reevaluate(
+            prune_low_traction=prune_low_traction,
+            provider_name=provider_name,
+            limit=limit,
+            export_bundle=export_bundle,
             auto_start_db=auto_start_db,
             no_db=no_db,
         )

@@ -1,6 +1,7 @@
 """Stage 4 Radar Categorizer and Lifecycle Trajectory Engine."""
 
 import logging
+import math
 from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
@@ -32,6 +33,7 @@ class RadarCategorizer:
         velocity_emerging: float = settings.velocity_emerging_threshold,
         velocity_fading: float = settings.velocity_fading_threshold,
         stars_consolidated_threshold: float = settings.stars_consolidated_threshold,
+        velocity_consolidated_threshold: float = settings.velocity_consolidated_threshold,
         max_exemplars_per_topic: int = settings.max_exemplars_per_topic,
     ) -> None:
         self.adopt_min_viability = adopt_min_viability
@@ -42,6 +44,7 @@ class RadarCategorizer:
         self.velocity_emerging = velocity_emerging
         self.velocity_fading = velocity_fading
         self.stars_consolidated = stars_consolidated_threshold
+        self.velocity_consolidated = velocity_consolidated_threshold
         self.max_exemplars_per_topic = max_exemplars_per_topic
 
     def calculate_validity_and_hype(
@@ -62,6 +65,9 @@ class RadarCategorizer:
         if dossier.evidence_tier == EvidenceTier.VENDOR_ANNOUNCEMENT:
             validity -= 0.15
 
+        velocity = dossier.engagement_metrics.get("velocity", 0.0)
+        stars = dossier.engagement_metrics.get("stars", 0.0)
+
         # Engineering & convergence bonuses
         if (
             dossier.evidence_tier == EvidenceTier.ACADEMIC_PEER_REVIEWED
@@ -69,8 +75,15 @@ class RadarCategorizer:
         ):
             validity += 0.30
         if topic is not None and topic.corroboration_count >= 3:
-            validity += 0.25
-        velocity = dossier.engagement_metrics.get("velocity", 0.0)
+            # Dampen topic-inherited bonus for immature open-source repos (ADR-0030)
+            if (
+                dossier.evidence_tier == EvidenceTier.OPEN_SOURCE_REPO
+                and stars < self.stars_consolidated
+                and velocity < self.velocity_emerging
+            ):
+                validity += 0.10
+            else:
+                validity += 0.25
         if velocity >= self.velocity_emerging:
             validity += 0.20
         if dossier.evidence_tier == EvidenceTier.ENGINEERING_POST_MORTEM:
@@ -118,12 +131,28 @@ class RadarCategorizer:
     def determine_lifecycle(
         self, dossier: SignalDossier, topic: TrendTopic | None = None
     ) -> LifecycleStage:
-        """Classify lifecycle trajectory from velocity, star count, and cross-channel corroboration."""
+        """Classify lifecycle trajectory enforcing individual maturity gating for OSS repos (ADR-0030)."""
         corroboration = topic.corroboration_count if topic else 1
         velocity = dossier.engagement_metrics.get("velocity", 0.0)
         stars = dossier.engagement_metrics.get("stars", 0.0)
 
-        if corroboration >= 3 or stars >= self.stars_consolidated:
+        # Open-source repositories must demonstrate individual maturity (stars >= 500 or velocity >= 100)
+        # to earn Consolidated/Adopt status rather than piggybacking on topic corroboration.
+        if dossier.evidence_tier == EvidenceTier.OPEN_SOURCE_REPO:
+            if stars >= self.stars_consolidated or velocity >= self.velocity_consolidated:
+                return LifecycleStage.CONSOLIDATED
+            if velocity >= self.velocity_emerging:
+                return LifecycleStage.EMERGING
+            if velocity < self.velocity_fading:
+                return LifecycleStage.FADING
+            return LifecycleStage.EMERGING
+
+        # Authoritative non-OSS channels (Academic Peer-Reviewed, Engineering Post-Mortems)
+        if (
+            corroboration >= 3
+            or stars >= self.stars_consolidated
+            or velocity >= self.velocity_consolidated
+        ):
             return LifecycleStage.CONSOLIDATED
 
         if velocity >= self.velocity_emerging:
@@ -132,8 +161,7 @@ class RadarCategorizer:
         if velocity < self.velocity_fading:
             return LifecycleStage.FADING
 
-        # Middle velocity range (5.0 to 25.0)
-        if dossier.has_open_source_repo or dossier.has_reproducible_benchmark:
+        if dossier.has_reproducible_benchmark:
             return LifecycleStage.CONSOLIDATED
 
         return LifecycleStage.EMERGING
@@ -205,12 +233,17 @@ class RadarCategorizer:
         if not items:
             return []
 
-        # Group items by topic (id or name)
+        # Group items by normalized topic_name (falling back to topic_id only when unnamed) (ADR-0030)
         grouped: dict[str, list[Any]] = {}
         for it in items:
-            topic_id = getattr(it, "topic_id", None)
             topic_name = getattr(it, "topic_name", None)
-            key = str(topic_id) if topic_id else (topic_name or "Independent Innovation")
+            topic_id = getattr(it, "topic_id", None)
+            if topic_name and str(topic_name).strip():
+                key = str(topic_name).strip().lower()
+            elif topic_id:
+                key = str(topic_id)
+            else:
+                key = "independent innovation"
             grouped.setdefault(key, []).append(it)
 
         ring_weights: dict[Any, float] = {
@@ -239,7 +272,8 @@ class RadarCategorizer:
                 ring_wt = ring_weights.get(ring_val, 0.25)
                 viab = float(getattr(it, "viability_score", 0.0))
                 vel = float(getattr(it, "velocity_score", 0.0))
-                vel_norm = min(1.0, vel / 100.0)
+                # Logarithmic normalization prevents high-velocity flagship tools from tying at 100.0
+                vel_norm = min(1.0, math.log10(max(1.0, vel + 1.0)) / 4.5)
                 base_score = (ring_wt * 0.40) + (viab * 0.35) + (vel_norm * 0.25)
                 ns = self._extract_namespace(it)
                 # Apply diversity penalty if namespace already has an elected exemplar

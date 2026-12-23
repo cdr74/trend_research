@@ -43,6 +43,8 @@ def test_cli_query_and_export_commands(tmp_path: Path) -> None:
     assert out_json.exists()
     raw_data = json.loads(out_json.read_text(encoding="utf-8"))
     assert raw_data["radar_title"] == "AI Test Engineering Trend Horizon Radar"
+    assert "topic_summaries" in raw_data
+    assert isinstance(raw_data["topic_summaries"], dict)
     assert len(raw_data["items"]) >= 1
     assert "cluster_x" in raw_data["items"][0]
     assert "cluster_y" in raw_data["items"][0]
@@ -238,6 +240,38 @@ async def test_run_evaluate_with_mock_signals() -> None:
     assert len(dossiers[0].embedding) == 1536
 
 
+@pytest.mark.asyncio
+async def test_run_reevaluate_prunes_low_traction_and_unifies_themes() -> None:
+    from radar.presentation.cli import _run_reevaluate
+
+    provider = MockProvider(embedding_dim=1536)
+    strong_repo = SourcePayload(
+        source_type=SourceType.GITHUB,
+        source_url="https://github.com/hcoles/pitest",
+        title="hcoles/pitest",
+        raw_content="Mutation testing system for Java with empirical benchmark evaluation.",
+        engagement_metrics={"stars": 1900.0, "velocity": 250.0},
+    )
+    weak_repo = SourcePayload(
+        source_type=SourceType.GITHUB,
+        source_url="https://github.com/student/tiny-mutator",
+        title="student/tiny-mutator",
+        raw_content="Small mutation testing homework script.",
+        engagement_metrics={"stars": 2.0, "velocity": 0.5},
+    )
+
+    dossiers = await _run_reevaluate(
+        prune_low_traction=True,
+        provider_name="mock",
+        export_bundle=False,
+        no_db=True,
+        provider_override=provider,
+        signals_override=[strong_repo, weak_repo],
+    )
+    assert len(dossiers) == 1
+    assert dossiers[0].source_url == strong_repo.source_url
+
+
 def test_cli_sync_auto_start_and_no_db() -> None:
     runner = CliRunner()
 
@@ -296,6 +330,7 @@ def test_cli_ui_already_running(tmp_path: Path) -> None:
     with (
         patch("radar.presentation.cli.is_port_in_use", return_value=True),
         patch("radar.presentation.cli._ensure_db_ready", new_callable=AsyncMock, return_value=True),
+        patch("radar.presentation.cli._run_export", new_callable=AsyncMock),
     ):
         res = runner.invoke(main, ["ui", "--no-open", "--no-auto-start-db"])
         assert res.exit_code == 0
@@ -307,6 +342,7 @@ def test_cli_serve_alias() -> None:
     with (
         patch("radar.presentation.cli.is_port_in_use", return_value=True),
         patch("radar.presentation.cli._ensure_db_ready", new_callable=AsyncMock, return_value=True),
+        patch("radar.presentation.cli._run_export", new_callable=AsyncMock),
     ):
         res = runner.invoke(main, ["serve", "--no-open", "--no-auto-start-db"])
         assert res.exit_code == 0

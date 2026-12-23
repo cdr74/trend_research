@@ -441,3 +441,73 @@ def test_categorizer_preserves_native_dossier_category_across_differing_topic_ca
     # Cross-pillar dynamic theme name must be preserved
     assert item.topic_name == "Automated Failure Diagnosis & Self-Healing"
     assert item.recommended_ring == RadarRing.ADOPT
+
+
+def test_low_star_oss_repo_cannot_ride_topic_corroboration_into_adopt() -> None:
+    """Verify ADR-0030: Low-traction GitHub repo (< 500 stars, < 100 velocity) must NOT reach Adopt."""
+    categorizer = RadarCategorizer()
+    hobby_dossier = SignalDossier(
+        source_id=uuid4(),
+        name="P4suta/gleam-mutants",
+        category=QECategory.EXECUTION_AND_OPTIMIZATION,
+        source_url="https://github.com/P4suta/gleam-mutants",
+        evidence_tier=EvidenceTier.OPEN_SOURCE_REPO,
+        key_innovation="Experimental mutation tester for Gleam.",
+        has_reproducible_benchmark=False,
+        has_open_source_repo=True,
+        is_superficial_wrapper=False,
+        engagement_metrics={"stars": 2.0, "velocity": 4.4},
+    )
+    large_topic = TrendTopic(
+        name="Automated Mutation Testing & Fault Injection",
+        category=QECategory.EXECUTION_AND_OPTIMIZATION,
+        summary="Mutation testing engines.",
+        corroboration_count=92,
+        sources=[
+            "https://github.com/stryker-mutator/stryker-js",
+            "https://github.com/hcoles/pitest",
+        ],
+        average_viability=0.87,
+        average_validity=0.85,
+        lifecycle_stage=LifecycleStage.CONSOLIDATED,
+    )
+    high_eval = EnterpriseEvaluation(
+        dossier_id=hobby_dossier.id,
+        security_score=0.88,
+        cicd_score=0.84,
+        qe_score=0.90,
+        composite_viability_score=0.87,
+        enterprise_risks=[],
+        prerequisites=[],
+        skeptic_critique="Solid concept, tiny adoption.",
+    )
+
+    item = categorizer.categorize(dossier=hobby_dossier, evaluation=high_eval, topic=large_topic)
+    assert item.lifecycle_stage != LifecycleStage.CONSOLIDATED
+    assert item.recommended_ring == RadarRing.TRIAL
+
+
+def test_consolidate_canonical_exemplars_groups_by_topic_name_across_fragmented_ids() -> None:
+    """Verify ADR-0030: Items sharing topic_name across distinct topic_ids consolidate into a single quota."""
+    categorizer = RadarCategorizer(max_exemplars_per_topic=2)
+    items = [
+        RadarItem(
+            topic_id=uuid4(),  # Distinct fragmented topic_id per item
+            topic_name="Automated Mutation Testing & Fault Injection",
+            name=f"org{i}/mutator-{i}",
+            category=QECategory.EXECUTION_AND_OPTIMIZATION,
+            source_url=f"https://github.com/org{i}/mutator-{i}",
+            evidence_tier=EvidenceTier.OPEN_SOURCE_REPO,
+            hype_score=0.1,
+            viability_score=0.85 + (i * 0.01),
+            validity_score=0.9,
+            recommended_ring=RadarRing.ADOPT,
+            velocity_score=100.0 * (i + 1),
+            key_innovation=f"Mutation engine {i}",
+        )
+        for i in range(6)
+    ]
+
+    consolidated = categorizer.consolidate_canonical_exemplars(items)
+    canonical = [it for it in consolidated if it.is_canonical]
+    assert len(canonical) == 2

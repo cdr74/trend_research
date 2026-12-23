@@ -77,6 +77,19 @@ class TopicConvergenceEngine:
         """Retrieve all active trend topics."""
         return list(self._topics.values())
 
+    def hydrate(
+        self,
+        topics: Sequence[TrendTopic],
+        dossiers: Sequence[SignalDossier],
+    ) -> None:
+        """Preload persisted topics and embedded dossiers to prevent cross-run fragmentation (ADR-0030)."""
+        for t in topics:
+            self._topics[t.id] = t
+        for d in dossiers:
+            if d.topic_id and d.topic_id in self._topics and not d.topic_name:
+                d.topic_name = self._topics[d.topic_id].name
+            self._dossiers[d.id] = d
+
     @staticmethod
     def _detect_channel(url: str) -> str:
         """Categorize source channel based on URL patterns."""
@@ -111,14 +124,25 @@ class TopicConvergenceEngine:
 
     async def _synthesize_topic(self, dossiers: Sequence[SignalDossier]) -> SynthesizedTopic:
         """Synthesize a unified topic name and summary across cluster dossiers using the LLM provider."""
-        lines = ["Convergent Technical Innovations:"]
-        for d in dossiers:
+        # Cap prompt sample to 15 highest-signal dossiers to keep LLM prompts focused and within context limits
+        sample = sorted(
+            dossiers,
+            key=lambda d: (
+                d.engagement_metrics.get("stars", 0.0),
+                d.engagement_metrics.get("velocity", 0.0),
+            ),
+            reverse=True,
+        )[:15]
+        lines = [
+            f"Convergent Technical Innovations ({len(dossiers)} total signals; showing top {len(sample)}):"
+        ]
+        for d in sample:
             lines.append(
                 f"- Name: {d.name} | Category: {d.category.value} | Tier: {d.evidence_tier.value}"
             )
             lines.append(f"  Key Innovation: {d.key_innovation}")
             if d.technical_claims:
-                lines.append(f"  Claims: {'; '.join(d.technical_claims)}")
+                lines.append(f"  Claims: {'; '.join(d.technical_claims[:3])}")
 
         prompt = "\n".join(lines)
         return await self.provider.generate_structured(
@@ -127,7 +151,9 @@ class TopicConvergenceEngine:
             self.system_prompt,
         )
 
-    async def converge_dossier(self, dossier: SignalDossier) -> ConvergenceResult:
+    async def converge_dossier(
+        self, dossier: SignalDossier, *, defer_synthesis: bool = False
+    ) -> ConvergenceResult:
         """Cluster an incoming signal dossier into a TrendTopic and audit for parasitic wrappers."""
         if not dossier.embedding:
             # Cannot calculate similarity without embedding; seed independent topic
@@ -143,6 +169,7 @@ class TopicConvergenceEngine:
                 lifecycle_stage=LifecycleStage.EMERGING,
             )
             dossier.topic_id = topic.id
+            dossier.topic_name = topic.name
             self._topics[topic.id] = topic
             self._dossiers[dossier.id] = dossier
             return ConvergenceResult(
@@ -184,17 +211,29 @@ class TopicConvergenceEngine:
 
         # Case A: Below convergence threshold -> Seed new topic
         if best_match is None or best_sim < self.convergence_threshold or target_topic_id is None:
-            synthesized = await self._synthesize_topic([dossier])
-            topic = TrendTopic(
-                name=synthesized.name,
-                category=synthesized.primary_category,
-                summary=synthesized.summary,
-                corroboration_count=1,
-                sources=[dossier.source_url],
-                average_viability=0.5,
-                average_validity=0.5,
-                lifecycle_stage=LifecycleStage.EMERGING,
-            )
+            if defer_synthesis:
+                topic = TrendTopic(
+                    name=dossier.name,
+                    category=dossier.category,
+                    summary=dossier.key_innovation,
+                    corroboration_count=1,
+                    sources=[dossier.source_url],
+                    average_viability=0.5,
+                    average_validity=0.5,
+                    lifecycle_stage=LifecycleStage.EMERGING,
+                )
+            else:
+                synthesized = await self._synthesize_topic([dossier])
+                topic = TrendTopic(
+                    name=synthesized.name,
+                    category=synthesized.primary_category,
+                    summary=synthesized.summary,
+                    corroboration_count=1,
+                    sources=[dossier.source_url],
+                    average_viability=0.5,
+                    average_validity=0.5,
+                    lifecycle_stage=LifecycleStage.EMERGING,
+                )
             dossier.topic_id = topic.id
             dossier.topic_name = topic.name
             self._topics[topic.id] = topic
@@ -213,17 +252,29 @@ class TopicConvergenceEngine:
 
         # Case B: Converges into target_topic cluster
         if target_topic_id not in self._topics:
-            synthesized = await self._synthesize_topic([best_match, dossier])
-            topic = TrendTopic(
-                name=synthesized.name,
-                category=synthesized.primary_category,
-                summary=synthesized.summary,
-                corroboration_count=2,
-                sources=[best_match.source_url, dossier.source_url],
-                average_viability=0.5,
-                average_validity=0.5,
-                lifecycle_stage=LifecycleStage.EMERGING,
-            )
+            if defer_synthesis:
+                topic = TrendTopic(
+                    name=best_match.name,
+                    category=best_match.category,
+                    summary=best_match.key_innovation,
+                    corroboration_count=2,
+                    sources=[best_match.source_url, dossier.source_url],
+                    average_viability=0.5,
+                    average_validity=0.5,
+                    lifecycle_stage=LifecycleStage.EMERGING,
+                )
+            else:
+                synthesized = await self._synthesize_topic([best_match, dossier])
+                topic = TrendTopic(
+                    name=synthesized.name,
+                    category=synthesized.primary_category,
+                    summary=synthesized.summary,
+                    corroboration_count=2,
+                    sources=[best_match.source_url, dossier.source_url],
+                    average_viability=0.5,
+                    average_validity=0.5,
+                    lifecycle_stage=LifecycleStage.EMERGING,
+                )
             self._topics[topic.id] = topic
             best_match.topic_id = topic.id
             best_match.topic_name = topic.name
@@ -246,6 +297,7 @@ class TopicConvergenceEngine:
 
         # Attach to topic
         dossier.topic_id = topic.id
+        dossier.topic_name = topic.name
         self._dossiers[dossier.id] = dossier
 
         # Find all dossiers in this topic
@@ -255,11 +307,13 @@ class TopicConvergenceEngine:
         channels = {self._detect_channel(d.source_url) for d in cluster_dossiers}
         multi_source_consensus = len(channels) >= 3
 
-        # Re-synthesize unified topic
-        synthesized = await self._synthesize_topic(cluster_dossiers)
-        topic.name = synthesized.name
-        topic.summary = synthesized.summary
-        topic.category = synthesized.primary_category
+        # Re-synthesize unified topic (unless deferred to end of batch)
+        if not defer_synthesis:
+            synthesized = await self._synthesize_topic(cluster_dossiers)
+            topic.name = synthesized.name
+            topic.summary = synthesized.summary
+            topic.category = synthesized.primary_category
+
         topic.corroboration_count = len(cluster_dossiers)
         topic.sources = list({d.source_url for d in cluster_dossiers})
         for cd in cluster_dossiers:
@@ -282,7 +336,7 @@ class TopicConvergenceEngine:
             corroboration_count=topic.corroboration_count,
         )
 
-    async def condense_topics(self) -> None:
+    async def condense_topics(self, *, defer_synthesis: bool = False) -> None:
         """Condense topics if count exceeds max_themes by merging the most similar topic pairs."""
         while len(self._topics) > self.max_themes:
             topic_ids = list(self._topics.keys())
@@ -313,21 +367,75 @@ class TopicConvergenceEngine:
                     d.topic_id = keep_id
 
             cluster_dossiers = [d for d in self._dossiers.values() if d.topic_id == keep_id]
-            synthesized = await self._synthesize_topic(cluster_dossiers)
-            keep_topic.name = synthesized.name
-            keep_topic.summary = synthesized.summary
-            keep_topic.category = synthesized.primary_category
+            if not defer_synthesis:
+                synthesized = await self._synthesize_topic(cluster_dossiers)
+                keep_topic.name = synthesized.name
+                keep_topic.summary = synthesized.summary
+                keep_topic.category = synthesized.primary_category
             keep_topic.corroboration_count = len(cluster_dossiers)
             keep_topic.sources = list({d.source_url for d in cluster_dossiers})
             for cd in cluster_dossiers:
                 cd.topic_name = keep_topic.name
 
+    def _merge_duplicate_named_topics(self) -> None:
+        """Merge distinct topic IDs that synthesized to the exact same canonical theme name."""
+        by_norm_name: dict[str, UUID] = {}
+        generic_names = {"emerging ai test architecture", "independent innovation"}
+
+        for t_id in list(self._topics.keys()):
+            topic = self._topics.get(t_id)
+            if topic is None:
+                continue
+            norm = topic.name.strip().lower()
+            if not norm or norm in generic_names:
+                continue
+            if norm not in by_norm_name:
+                by_norm_name[norm] = t_id
+                continue
+
+            keep_id = by_norm_name[norm]
+            keep_topic = self._topics[keep_id]
+            self._topics.pop(t_id, None)
+            for d in self._dossiers.values():
+                if d.topic_id == t_id:
+                    d.topic_id = keep_id
+                    d.topic_name = keep_topic.name
+            cluster_dossiers = [d for d in self._dossiers.values() if d.topic_id == keep_id]
+            keep_topic.corroboration_count = len(cluster_dossiers)
+            keep_topic.sources = list({d.source_url for d in cluster_dossiers})
+
     async def converge_batch(self, dossiers: Sequence[SignalDossier]) -> list[ConvergenceResult]:
-        """Sequentially process a batch of dossiers into converged topics."""
+        """Sequentially process a batch of dossiers into converged topics with deferred synthesis."""
         results: list[ConvergenceResult] = []
+        touched_topic_ids: set[UUID] = set()
         for d in dossiers:
-            res = await self.converge_dossier(d)
+            res = await self.converge_dossier(d, defer_synthesis=True)
             results.append(res)
+            touched_topic_ids.add(res.topic_id)
+
         if len(self._topics) > self.max_themes:
-            await self.condense_topics()
+            await self.condense_topics(defer_synthesis=True)
+
+        # Synthesize each active touched topic once after final cluster membership settles
+        active_touched = [
+            tid
+            for tid in self._topics
+            if tid in touched_topic_ids or any(d.topic_id == tid for d in dossiers)
+        ]
+        for tid in active_touched:
+            topic = self._topics[tid]
+            cluster_dossiers = [d for d in self._dossiers.values() if d.topic_id == tid]
+            if not cluster_dossiers:
+                continue
+            synthesized = await self._synthesize_topic(cluster_dossiers)
+            topic.name = synthesized.name
+            topic.summary = synthesized.summary
+            topic.category = synthesized.primary_category
+            topic.corroboration_count = len(cluster_dossiers)
+            topic.sources = list({d.source_url for d in cluster_dossiers})
+            for cd in cluster_dossiers:
+                cd.topic_name = topic.name
+
+        # Unify any clusters that independently synthesized the exact same canonical theme name
+        self._merge_duplicate_named_topics()
         return results

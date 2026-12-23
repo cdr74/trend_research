@@ -211,6 +211,7 @@ uv run ruff check .
 | **[Local Tooling & Invariants (AGENTS.md)](AGENTS.md)** | Local development directives, verification standards, and commit invariants. |
 
 ### Key Architecture Decision Records (ADRs)
+- **[ADR 0030: Cross-Run Topic Unification, Individual Maturity Gating, Macro Theme-Ring Collapse, and Real LLM Re-Evaluation](docs/adr/0030-cross-run-theme-unification-maturity-gating-and-macro-radar-collapse.md)**
 - **[ADR 0029: Discovery Stream Expansion, Semantic Convergence Floor, and Pillar Integrity Guardrails](docs/adr/0029-discovery-stream-expansion-and-pillar-integrity-guardrails.md)**
 - **[ADR 0028: Canonical Exemplar Consolidation and Open-Source Traction Sieve](docs/adr/0028-canonical-exemplar-consolidation-and-open-source-traction-sieve.md)**
 - **[ADR 0027: Streamlined Three-View Navigation and SVG Pan-Zoom Interaction](docs/adr/0027-streamlined-three-view-navigation-and-svg-pan-zoom-interaction.md)**
@@ -245,6 +246,8 @@ uv run ruff check .
 - [x] **Milestone 11: Robust Community Ingestion & Incremental Sync Hardening**
 - [x] **Milestone 12: Streamlined 3-View Navigation & Interactive SVG Pan-Zoom Interactions**
 - [x] **Milestone 13: Canonical Exemplar Consolidation & Open-Source Traction Sieve**
+- [x] **Milestone 14: Discovery Stream Expansion, Semantic Convergence Floor & Pillar Preservation**
+- [x] **Milestone 15: Cross-Run Topic Unification, Maturity Gating, Macro Theme Collapse & Real LLM Re-Evaluation**
 
 ---
 

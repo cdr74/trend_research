@@ -60,6 +60,12 @@ class Settings(BaseSettings):
 
     # Pipeline defaults
     batch_size: int = Field(default=20, alias="RADAR_BATCH_SIZE")
+    llm_max_concurrency: int = Field(
+        default=4,
+        ge=1,
+        alias="RADAR_LLM_MAX_CONCURRENCY",
+        description="Maximum concurrent LLM requests during batch extraction and evaluation",
+    )
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 
     # Stage 1 Open-Source Traction Gate (ADR-0028)
@@ -161,15 +167,21 @@ class Settings(BaseSettings):
     stars_consolidated_threshold: float = Field(
         default=500.0, ge=0.0, alias="RADAR_STARS_CONSOLIDATED_THRESHOLD"
     )
+    velocity_consolidated_threshold: float = Field(
+        default=100.0,
+        ge=0.0,
+        alias="RADAR_VELOCITY_CONSOLIDATED_THRESHOLD",
+        description="Minimum engagement velocity required for an open-source repo to reach Consolidated without >= 500 stars",
+    )
     velocity_emerging_threshold: float = Field(
         default=25.0, ge=0.0, alias="RADAR_VELOCITY_EMERGING_THRESHOLD"
     )
     velocity_fading_threshold: float = Field(
         default=5.0, ge=0.0, alias="RADAR_VELOCITY_FADING_THRESHOLD"
     )
-    # Stage 4 Canonical Exemplar Settings (ADR-0028)
+    # Stage 4 Canonical Exemplar Settings (ADR-0028, ADR-0030)
     max_exemplars_per_topic: int = Field(
-        default=4,
+        default=3,
         ge=1,
         alias="RADAR_MAX_EXEMPLARS_PER_TOPIC",
         description="Maximum number of canonical exemplars elected per converged trend topic",

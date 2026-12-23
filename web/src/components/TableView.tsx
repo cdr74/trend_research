@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from "react";
-import { RadarItem, RadarRing, LifecycleStage } from "../types";
+import { RadarItem, RadarRing, LifecycleStage, GranularityMode, ThemeBlip } from "../types";
 
 interface TableViewProps {
   items: RadarItem[];
@@ -7,6 +7,9 @@ interface TableViewProps {
   onSelectItem: (item: RadarItem) => void;
   selectedTheme?: string | null;
   onSelectTheme?: (theme: string | null) => void;
+  granularity?: GranularityMode;
+  themeBlips?: ThemeBlip[];
+  onSelectThemeBlip?: (blip: ThemeBlip) => void;
 }
 
 type SortField =
@@ -52,6 +55,9 @@ export const TableView: React.FC<TableViewProps> = ({
   onSelectItem,
   selectedTheme,
   onSelectTheme,
+  granularity = "all",
+  themeBlips = [],
+  onSelectThemeBlip,
 }) => {
   const [sortField, setSortField] = useState<SortField | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>(null);
@@ -179,6 +185,115 @@ export const TableView: React.FC<TableViewProps> = ({
       </span>
     );
   };
+
+  if (granularity === "themes" && onSelectThemeBlip) {
+    return (
+      <div className="bg-[#121826] border border-[#1f293d] rounded-xl overflow-hidden shadow-2xl w-full">
+        <div className="px-6 py-2.5 bg-[#0f1523] border-b border-[#1f293d] flex justify-between items-center text-xs text-slate-400">
+          <div>
+            Showing <span className="font-semibold text-amber-300">{themeBlips.length}</span>{" "}
+            collapsed (Theme, Pillar, Ring) groups covering{" "}
+            <span className="font-semibold text-slate-200">{items.length}</span> signals
+          </div>
+          <span className="text-[11px] text-slate-500">
+            Click any row to inspect canonical implementations & full evidence
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm text-slate-300">
+            <thead className="bg-[#161f33] text-xs uppercase text-slate-400 font-semibold tracking-wider select-none">
+              <tr>
+                <th className="px-5 py-3.5">Collapsed Theme / Technique</th>
+                <th className="px-5 py-3.5">Primary Pillar</th>
+                <th className="px-5 py-3.5">Ring</th>
+                <th className="px-5 py-3.5 text-center">Signals</th>
+                <th className="px-5 py-3.5">Top Canonical Implementations</th>
+                <th className="px-5 py-3.5 text-center">Median Viability</th>
+                <th className="px-5 py-3.5 text-center">Median Hype</th>
+                <th className="px-5 py-3.5 text-center">Corroboration</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#1f293d]">
+              {themeBlips.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-6 py-8 text-center text-slate-500 text-sm">
+                    No collapsed themes match the active filters.
+                  </td>
+                </tr>
+              ) : (
+                themeBlips.map((blip) => {
+                  const ringColor =
+                    blip.recommended_ring === "Adopt"
+                      ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/30"
+                      : blip.recommended_ring === "Trial"
+                      ? "bg-blue-500/20 text-blue-400 border-blue-500/30"
+                      : blip.recommended_ring === "Assess"
+                      ? "bg-amber-500/20 text-amber-400 border-amber-500/30"
+                      : "bg-red-500/20 text-red-400 border-red-500/30";
+
+                  return (
+                    <tr
+                      key={blip.id}
+                      onClick={() => onSelectThemeBlip(blip)}
+                      className="cursor-pointer transition-colors hover:bg-[#1a233a]"
+                    >
+                      <td className="px-5 py-3.5 font-semibold text-slate-100">
+                        <div>{blip.displayName}</div>
+                        {blip.summary && (
+                          <div className="text-[11px] font-normal text-slate-400 line-clamp-1 mt-0.5 max-w-md">
+                            {blip.summary}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs">{blip.category}</td>
+                      <td className="px-5 py-3.5">
+                        <span
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-full border ${ringColor}`}
+                        >
+                          {blip.recommended_ring}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5 text-center font-mono">
+                        <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 font-semibold text-xs border border-amber-500/30">
+                          {blip.memberCount}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5 text-xs">
+                        <div className="flex flex-wrap gap-1.5">
+                          {blip.canonicalMembers.slice(0, 3).map((m) => (
+                            <span
+                              key={m.id}
+                              className="px-2 py-0.5 rounded bg-[#0b0f19] text-slate-300 border border-[#1f293d] text-[11px]"
+                            >
+                              {m.name}
+                            </span>
+                          ))}
+                          {blip.memberCount > 3 && (
+                            <span className="text-[11px] text-slate-500 self-center">
+                              +{blip.memberCount - Math.min(3, blip.canonicalMembers.length)} more
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5 text-center font-mono text-emerald-400">
+                        {(blip.medianViability * 100).toFixed(0)}%
+                      </td>
+                      <td className="px-5 py-3.5 text-center font-mono text-amber-400">
+                        {(blip.medianHype * 100).toFixed(0)}%
+                      </td>
+                      <td className="px-5 py-3.5 text-center font-mono text-blue-300">
+                        {blip.totalCorroboration}x
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-[#121826] border border-[#1f293d] rounded-xl overflow-hidden shadow-2xl w-full">

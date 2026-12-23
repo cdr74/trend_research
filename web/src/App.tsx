@@ -1,11 +1,21 @@
 import React, { useEffect, useState, useMemo } from "react";
-import { RadarData, RadarItem, RadarRing, QECategory, EvidenceTier } from "./types";
+import {
+  RadarData,
+  RadarItem,
+  RadarRing,
+  QECategory,
+  EvidenceTier,
+  GranularityMode,
+  ThemeBlip,
+} from "./types";
 import { RadarChart } from "./components/RadarChart";
 import { TableView } from "./components/TableView";
 import { ClusterMap } from "./components/ClusterMap";
 import { FilterSidebar } from "./components/FilterSidebar";
 import { ItemDetailModal } from "./components/ItemDetailModal";
+import { ThemeDetailModal } from "./components/ThemeDetailModal";
 import { parseSearchQuery, matchesQuery } from "./utils/tokenSearch";
+import { aggregateThemeBlips, selectTopExemplars } from "./utils/themeAggregation";
 
 type ViewMode = "radar" | "table" | "cluster";
 
@@ -40,10 +50,11 @@ export const App: React.FC = () => {
   const [selectedTheme, setSelectedTheme] = useState<string | null>(null);
   const [minViability, setMinViability] = useState<number>(0.0);
   const [maxHype, setMaxHype] = useState<number>(1.0);
-  const [showCanonicalOnly, setShowCanonicalOnly] = useState<boolean>(true);
+  const [granularity, setGranularity] = useState<GranularityMode>("themes");
   const [minVelocity, setMinVelocity] = useState<number>(0);
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [selectedItem, setSelectedItem] = useState<RadarItem | null>(null);
+  const [selectedThemeBlip, setSelectedThemeBlip] = useState<ThemeBlip | null>(null);
 
   useEffect(() => {
     fetch("./radar.json")
@@ -131,7 +142,7 @@ export const App: React.FC = () => {
     return Array.from(themes).sort();
   }, [data]);
 
-  const filteredItems = useMemo(() => {
+  const baseFilteredItems = useMemo(() => {
     if (!data) return [];
     const parsedQuery = parseSearchQuery(searchTerm);
 
@@ -146,7 +157,6 @@ export const App: React.FC = () => {
       if (!selectedEvidenceTiers.has(item.evidence_tier)) return false;
       if (item.viability_score < minViability) return false;
       if (item.hype_score > maxHype) return false;
-      if (showCanonicalOnly && item.is_canonical === false) return false;
       if (minVelocity > 0 && (item.velocity_score || 0) < minVelocity) return false;
       if (!matchesQuery(item, parsedQuery)) return false;
       return true;
@@ -160,10 +170,36 @@ export const App: React.FC = () => {
     selectedEvidenceTiers,
     minViability,
     maxHype,
-    showCanonicalOnly,
     minVelocity,
     searchTerm,
   ]);
+
+  const themeBlips = useMemo(
+    () => aggregateThemeBlips(baseFilteredItems, data?.topic_summaries),
+    [baseFilteredItems, data?.topic_summaries]
+  );
+
+  const filteredItems = useMemo(() => {
+    if (granularity === "exemplars") {
+      return selectTopExemplars(themeBlips, 3);
+    }
+    return baseFilteredItems;
+  }, [baseFilteredItems, granularity, themeBlips]);
+
+  const handleSelectThemeBlip = (blip: ThemeBlip) => {
+    if (blip.singleItem) {
+      setSelectedItem(blip.singleItem);
+      return;
+    }
+    setSelectedThemeBlip(blip);
+  };
+
+  const handleInspectThemeInTable = (topicName: string) => {
+    setSelectedThemeBlip(null);
+    setSelectedTheme(topicName);
+    setGranularity("all");
+    setActiveView("table");
+  };
 
   if (loading) {
     return (
@@ -209,7 +245,7 @@ export const App: React.FC = () => {
                 : "text-slate-400 hover:text-slate-200"
             }`}
           >
-            Matrix Table ({filteredItems.length})
+            Matrix Table ({granularity === "themes" ? themeBlips.length : filteredItems.length})
           </button>
           <button
             onClick={() => setActiveView("cluster")}
@@ -227,26 +263,40 @@ export const App: React.FC = () => {
       {/* Sub-Header / Dual-Track & Curation Switcher Bar */}
       <div className="border-b border-[#1f293d] bg-[#101622] px-8 py-2.5 flex items-center justify-between flex-wrap gap-y-2">
         <div className="flex items-center space-x-5 flex-wrap gap-y-2">
-          {/* Curation Mode Switcher */}
+          {/* 3-Level Granularity Switcher (ADR-0030) */}
           <div className="flex items-center space-x-1 bg-[#0b0f19] p-1 rounded-xl border border-[#1f293d]">
             <button
-              onClick={() => setShowCanonicalOnly(true)}
+              onClick={() => setGranularity("themes")}
               className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all flex items-center space-x-1.5 ${
-                showCanonicalOnly
+                granularity === "themes"
                   ? "bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow"
                   : "text-slate-400 hover:text-slate-200 border border-transparent"
               }`}
+              title="Collapse each dynamic theme into 1 macro blip per ring"
             >
               <span>★</span>
-              <span>Executive Radar</span>
+              <span>Themes</span>
             </button>
             <button
-              onClick={() => setShowCanonicalOnly(false)}
+              onClick={() => setGranularity("exemplars")}
               className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all flex items-center space-x-1.5 ${
-                !showCanonicalOnly
+                granularity === "exemplars"
+                  ? "bg-purple-500/20 text-purple-300 border border-purple-500/40 shadow"
+                  : "text-slate-400 hover:text-slate-200 border border-transparent"
+              }`}
+              title="Show top 2–3 canonical tool implementations per theme"
+            >
+              <span>◆</span>
+              <span>Top Exemplars</span>
+            </button>
+            <button
+              onClick={() => setGranularity("all")}
+              className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all flex items-center space-x-1.5 ${
+                granularity === "all"
                   ? "bg-blue-600/20 text-blue-300 border border-blue-500/40 shadow"
                   : "text-slate-400 hover:text-slate-200 border border-transparent"
               }`}
+              title="Show every individual evaluated signal"
             >
               <span>🌐</span>
               <span>All Signals</span>
@@ -292,24 +342,34 @@ export const App: React.FC = () => {
         </div>
 
         <div className="text-xs text-slate-400 flex items-center space-x-2">
-          <span>
-            Showing <span className="font-semibold text-slate-200">{filteredItems.length}</span>{" "}
-            {showCanonicalOnly ? "Canonical Exemplars" : "Signals"} of{" "}
-            <span className="font-semibold text-slate-200">{data?.items.length ?? 0}</span> total
-          </span>
-          {showCanonicalOnly && (
+          {granularity === "themes" ? (
+            <span>
+              Showing <span className="font-semibold text-amber-300">{themeBlips.length}</span>{" "}
+              Collapsed Theme Blips covering{" "}
+              <span className="font-semibold text-slate-200">{baseFilteredItems.length}</span> of{" "}
+              <span className="font-semibold text-slate-200">{data?.items.length ?? 0}</span>{" "}
+              signals
+            </span>
+          ) : (
+            <span>
+              Showing <span className="font-semibold text-slate-200">{filteredItems.length}</span>{" "}
+              {granularity === "exemplars" ? "Top Exemplars" : "Signals"} of{" "}
+              <span className="font-semibold text-slate-200">{data?.items.length ?? 0}</span> total
+            </span>
+          )}
+          {granularity !== "all" && (
             <button
-              onClick={() => setShowCanonicalOnly(false)}
+              onClick={() => setGranularity("all")}
               className="text-[11px] text-blue-400 hover:text-blue-300 underline font-medium"
             >
-              (Show Full Dataset)
+              (Show All)
             </button>
           )}
         </div>
       </div>
 
       {/* Main Container */}
-      <main className="flex-1 px-8 py-6 flex space-x-8">
+      <main className="flex-1 px-6 py-5 flex gap-6 min-w-0">
         {/* Left Filter Sidebar */}
         <FilterSidebar
           selectedRings={selectedRings}
@@ -324,8 +384,8 @@ export const App: React.FC = () => {
           onChangeMaxHype={setMaxHype}
           minVelocity={minVelocity}
           onChangeMinVelocity={setMinVelocity}
-          showCanonicalOnly={showCanonicalOnly}
-          onChangeShowCanonicalOnly={setShowCanonicalOnly}
+          granularity={granularity}
+          onChangeGranularity={setGranularity}
           searchTerm={searchTerm}
           onChangeSearchTerm={setSearchTerm}
           onResetFilters={resetFilters}
@@ -335,12 +395,16 @@ export const App: React.FC = () => {
         />
 
         {/* Center Presentation View */}
-        <div className="flex-1 flex flex-col items-center">
+        <div className="flex-1 min-w-0 flex flex-col items-stretch">
           {activeView === "radar" && (
             <RadarChart
               items={filteredItems}
               selectedItem={selectedItem}
               onSelectItem={setSelectedItem}
+              granularity={granularity}
+              themeBlips={themeBlips}
+              selectedThemeBlip={selectedThemeBlip}
+              onSelectThemeBlip={handleSelectThemeBlip}
             />
           )}
           {activeView === "table" && (
@@ -350,6 +414,9 @@ export const App: React.FC = () => {
               onSelectItem={setSelectedItem}
               selectedTheme={selectedTheme}
               onSelectTheme={setSelectedTheme}
+              granularity={granularity}
+              themeBlips={themeBlips}
+              onSelectThemeBlip={handleSelectThemeBlip}
             />
           )}
           {activeView === "cluster" && (
@@ -357,12 +424,25 @@ export const App: React.FC = () => {
               items={filteredItems}
               selectedItem={selectedItem}
               onSelectItem={setSelectedItem}
+              granularity={granularity}
+              themeBlips={themeBlips}
+              selectedThemeBlip={selectedThemeBlip}
+              onSelectThemeBlip={handleSelectThemeBlip}
             />
           )}
         </div>
       </main>
 
-      {/* Modal Inspector */}
+      {/* Modal Inspectors */}
+      <ThemeDetailModal
+        themeBlip={selectedThemeBlip}
+        onClose={() => setSelectedThemeBlip(null)}
+        onSelectMember={(member) => {
+          setSelectedThemeBlip(null);
+          setSelectedItem(member);
+        }}
+        onInspectInTable={handleInspectThemeInTable}
+      />
       <ItemDetailModal item={selectedItem} onClose={() => setSelectedItem(null)} />
     </div>
   );

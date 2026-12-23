@@ -147,7 +147,30 @@ async def test_agy_subprocess_timeout_raises_provider_error() -> None:
 
 @pytest.mark.asyncio
 async def test_agy_embed_text() -> None:
+    from radar.pipeline.convergence import compute_cosine_similarity
+
     provider = AgyCliProvider()
-    vec = await provider.embed_text("Sample input text")
-    assert len(vec) == 1536
-    assert all(isinstance(v, float) for v in vec)
+    v_mut_java = await provider.embed_text(
+        "Domain: Execution & Optimization. Technique: Bytecode mutation testing and mutant killing for Java."
+    )
+    v_mut_ts = await provider.embed_text(
+        "Domain: Execution & Optimization. Technique: Source mutation testing and mutant killing for TypeScript."
+    )
+    v_redteam = await provider.embed_text(
+        "Domain: Governance & Evals. Technique: Adversarial prompt injection red-teaming and jailbreak defense for LLMs."
+    )
+
+    assert len(v_mut_java) == 1536
+    assert all(isinstance(v, float) for v in v_mut_java)
+    # Must be deterministic across repeated calls
+    assert v_mut_java == await provider.embed_text(
+        "Domain: Execution & Optimization. Technique: Bytecode mutation testing and mutant killing for Java."
+    )
+    # Non-degenerate: must not be uniform collinear vector
+    assert len(set(v_mut_java)) > 1
+    assert sum(1 for v in v_mut_java if v != 0.0) >= 8
+    # Related mutation testing texts must have substantially higher similarity than unrelated red-teaming
+    sim_related = compute_cosine_similarity(v_mut_java, v_mut_ts)
+    sim_unrelated = compute_cosine_similarity(v_mut_java, v_redteam)
+    assert sim_related > sim_unrelated + 0.25
+    assert sim_unrelated < 0.35

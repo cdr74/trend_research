@@ -1,9 +1,10 @@
 """Asynchronous repository for Radar persistence operations."""
 
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from radar.core.models import (
@@ -73,8 +74,22 @@ class RadarRepository:
         return list(result.scalars().all())
 
     async def save_topic(self, topic: TrendTopic) -> TrendTopicTable:
-        """Persist a multi-source synthesized trend topic cluster."""
+        """Persist or update a multi-source synthesized trend topic cluster (upsert by ID)."""
         track_val = topic.track.value if hasattr(topic.track, "value") else str(topic.track)
+        existing = await self.get_topic_by_id(topic.id)
+        if existing is not None:
+            existing.name = topic.name
+            existing.track = track_val
+            existing.category = topic.category.value
+            existing.summary = topic.summary
+            existing.corroboration_count = topic.corroboration_count
+            existing.sources = topic.sources
+            existing.average_viability = topic.average_viability
+            existing.average_validity = topic.average_validity
+            existing.lifecycle_stage = topic.lifecycle_stage.value
+            await self.session.flush()
+            return existing
+
         record = TrendTopicTable(
             id=topic.id,
             name=topic.name,
@@ -90,6 +105,69 @@ class RadarRepository:
         self.session.add(record)
         await self.session.flush()
         return record
+
+    async def get_all_topics(self) -> list[TrendTopicTable]:
+        """Retrieve all persisted trend topics."""
+        stmt = select(TrendTopicTable).order_by(TrendTopicTable.corroboration_count.desc())
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def get_all_dossiers_with_embeddings(self) -> list[SignalDossierTable]:
+        """Retrieve all persisted dossiers that have non-null vector embeddings."""
+        stmt = select(SignalDossierTable).where(SignalDossierTable.embedding.isnot(None))
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def get_all_ingested_sources(self) -> list[IngestedSourceTable]:
+        """Retrieve all ingested source payloads ordered by ingestion timestamp."""
+        stmt = select(IngestedSourceTable).order_by(IngestedSourceTable.ingested_at.asc())
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def deactivate_radar_items_by_urls(self, urls: Sequence[str]) -> int:
+        """Mark active radar items matching the given source URLs as inactive (pruned)."""
+        if not urls:
+            return 0
+        stmt = (
+            update(RadarItemTable)
+            .where(RadarItemTable.source_url.in_(list(urls)))
+            .where(RadarItemTable.active.is_(True))
+            .values(active=False)
+        )
+        result = await self.session.execute(stmt)
+        await self.session.flush()
+        rowcount = getattr(result, "rowcount", 0)
+        return int(rowcount or 0)
+
+    async def delete_orphan_topics(self) -> int:
+        """Remove TrendTopic rows not referenced by any dossier or active radar item."""
+        used_by_dossiers = select(SignalDossierTable.topic_id).where(
+            SignalDossierTable.topic_id.isnot(None)
+        )
+        used_by_items = select(RadarItemTable.topic_id).where(RadarItemTable.topic_id.isnot(None))
+        stmt = delete(TrendTopicTable).where(
+            TrendTopicTable.id.notin_(used_by_dossiers),
+            TrendTopicTable.id.notin_(used_by_items),
+        )
+        result = await self.session.execute(stmt)
+        await self.session.flush()
+        rowcount = getattr(result, "rowcount", 0)
+        return int(rowcount or 0)
+
+    async def get_topic_summaries(self) -> dict[str, str]:
+        """Return a mapping of topic_name -> synthesized summary for active radar topics."""
+        stmt = (
+            select(TrendTopicTable.name, TrendTopicTable.summary)
+            .join(RadarItemTable, RadarItemTable.topic_id == TrendTopicTable.id)
+            .where(RadarItemTable.active.is_(True))
+            .order_by(TrendTopicTable.corroboration_count.desc())
+        )
+        result = await self.session.execute(stmt)
+        summaries: dict[str, str] = {}
+        for name, summary in result.all():
+            if name and summary and name not in summaries:
+                summaries[str(name)] = str(summary)
+        return summaries
 
     async def get_topic_by_id(self, topic_id: UUID) -> TrendTopicTable | None:
         """Retrieve a trend topic by primary key."""

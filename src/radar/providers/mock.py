@@ -321,12 +321,22 @@ class MockProvider(LLMProvider):
                             "stryker",
                             "pitest",
                             "mutant",
+                            "mutmut",
                             "keploy",
                             "sapienz",
                             "pensive",
                             "automut",
                             "jqf",
                             "reportportal",
+                            "hypothesis",
+                            "fast-check",
+                            "schemathesis",
+                            "playwright",
+                            "lightpanda",
+                            "skyvern",
+                            "pynguin",
+                            "promptfoo",
+                            "deepeval",
                         )
                     ):
                         if name == "security_score":
@@ -342,7 +352,6 @@ class MockProvider(LLMProvider):
                             "trajectory",
                             "pytagmanager",
                             "orangepro",
-                            "lightpanda",
                             "spec-property",
                             "rca-tracer",
                         )
@@ -363,7 +372,6 @@ class MockProvider(LLMProvider):
                             "qaia",
                             "hyperbolic",
                             "infection",
-                            "mutmut",
                             "mull",
                         )
                     ):

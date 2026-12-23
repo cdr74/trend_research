@@ -427,3 +427,47 @@ async def test_condensation_halts_at_similarity_floor(mock_provider: MockProvide
     await engine.converge_batch(dossiers)
     # Since orthogonal vectors have similarity 0.0 < 0.50, condensation stops and leaves 4 distinct topics
     assert len(engine._topics) == 4
+
+
+@pytest.mark.asyncio
+async def test_hydrate_prevents_cross_run_topic_fragmentation(
+    mock_provider: MockProvider,
+) -> None:
+    """Verify ADR-0030: Hydrating persisted topics causes new runs to converge into existing topic IDs."""
+    # Run 1
+    engine1 = TopicConvergenceEngine(provider=mock_provider, convergence_threshold=0.65)
+    d1 = SignalDossier(
+        source_id=uuid4(),
+        name="hcoles/pitest",
+        category=QECategory.EXECUTION_AND_OPTIMIZATION,
+        source_url="https://github.com/hcoles/pitest",
+        evidence_tier=EvidenceTier.OPEN_SOURCE_REPO,
+        key_innovation="Mutation testing for Java bytecode.",
+        embedding=make_unit_vector(1536, 0),
+    )
+    await engine1.converge_batch([d1])
+    persisted_topics = engine1.get_all_topics()
+    assert len(persisted_topics) == 1
+    original_topic_id = persisted_topics[0].id
+
+    # Run 2 (new engine hydrated from persisted topics/dossiers)
+    engine2 = TopicConvergenceEngine(provider=mock_provider, convergence_threshold=0.65)
+    engine2.hydrate(persisted_topics, [d1])
+
+    d2 = SignalDossier(
+        source_id=uuid4(),
+        name="stryker-mutator/stryker-js",
+        category=QECategory.EXECUTION_AND_OPTIMIZATION,
+        source_url="https://github.com/stryker-mutator/stryker-js",
+        evidence_tier=EvidenceTier.OPEN_SOURCE_REPO,
+        key_innovation="Mutation testing for TypeScript and JavaScript.",
+        embedding=make_blended_vector(1536, 0, 1, weight=0.1),
+    )
+    results = await engine2.converge_batch([d2])
+
+    assert len(results) == 1
+    assert results[0].is_new_topic is False
+    assert d2.topic_id == original_topic_id
+    assert len(engine2.get_all_topics()) == 1
+    assert engine2.get_topic(original_topic_id) is not None
+    assert engine2.get_topic(original_topic_id).corroboration_count == 2  # type: ignore[union-attr]

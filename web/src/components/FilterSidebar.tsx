@@ -1,5 +1,5 @@
 import React from "react";
-import { RadarRing, QECategory, EvidenceTier } from "../types";
+import { RadarRing, QECategory, EvidenceTier, GranularityMode } from "../types";
 
 interface FilterSidebarProps {
   selectedRings: Set<RadarRing>;
@@ -18,8 +18,8 @@ interface FilterSidebarProps {
   availableThemes?: string[];
   selectedTheme?: string | null;
   onSelectTheme?: (theme: string | null) => void;
-  showCanonicalOnly?: boolean;
-  onChangeShowCanonicalOnly?: (val: boolean) => void;
+  granularity?: GranularityMode;
+  onChangeGranularity?: (val: GranularityMode) => void;
   minVelocity?: number;
   onChangeMinVelocity?: (val: number) => void;
 }
@@ -57,13 +57,13 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
   availableThemes = [],
   selectedTheme = null,
   onSelectTheme,
-  showCanonicalOnly = true,
-  onChangeShowCanonicalOnly,
+  granularity = "themes",
+  onChangeGranularity,
   minVelocity = 0,
   onChangeMinVelocity,
 }) => {
   return (
-    <div className="w-80 bg-[#121826] border border-[#1f293d] rounded-xl p-5 shadow-2xl space-y-6">
+    <div className="w-72 xl:w-80 shrink-0 self-start bg-[#121826] border border-[#1f293d] rounded-xl p-5 shadow-2xl space-y-6">
       {/* Search Omnibar */}
       <div>
         <div className="flex justify-between items-center mb-1.5">
@@ -89,20 +89,39 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
         </p>
       </div>
 
-      {/* Executive Curation Toggle */}
-      {onChangeShowCanonicalOnly && (
+      {/* 3-Level Granularity Switcher (ADR-0030) */}
+      {onChangeGranularity && (
         <div className="bg-[#0b0f19] border border-[#1f293d] rounded-lg p-3">
-          <label className="flex items-center space-x-2 text-xs font-semibold text-amber-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={showCanonicalOnly}
-              onChange={(e) => onChangeShowCanonicalOnly(e.target.checked)}
-              className="rounded border-[#1f293d] text-amber-500 focus:ring-0"
-            />
-            <span>★ Canonical Exemplars Only</span>
+          <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+            Radar Granularity
           </label>
-          <p className="text-[10px] text-slate-400 mt-1 pl-5">
-            Curates top 3–5 standards per theme; rolls remainder into evidence.
+          <div className="grid grid-cols-3 gap-1">
+            {(
+              [
+                { id: "themes", label: "★ Themes" },
+                { id: "exemplars", label: "◆ Top 3" },
+                { id: "all", label: "🌐 All" },
+              ] as { id: GranularityMode; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                onClick={() => onChangeGranularity(opt.id)}
+                className={`px-2 py-1.5 rounded-md text-[11px] font-semibold border transition-all ${
+                  granularity === opt.id
+                    ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                    : "text-slate-400 border-[#1f293d] hover:text-slate-200 hover:bg-[#161f33]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[10px] text-slate-400 mt-2 leading-snug">
+            {granularity === "themes"
+              ? "Collapses each theme into 1 macro blip per (Pillar, Ring) cell (click to inspect tools)."
+              : granularity === "exemplars"
+              ? "Expands each active (Theme, Pillar, Ring) group into up to 3 top diverse exemplars."
+              : "Displays every individual evaluated signal in the active corpus."}
           </p>
         </div>
       )}

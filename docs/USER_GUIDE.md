@@ -11,7 +11,8 @@ If you only need the commands to get your work done, use these copy-pasteable re
 | **3. Launch Web Dashboard** | `uv run radar ui` (or `radar serve`) | Verifies prerequisites, starts Vite server, and opens `http://localhost:5173`. |
 | **4. Routine Update (Delta)** | `uv run radar sync` | Ingests only *new* signals since your last sync, updates DB & web dashboard. |
 | **5. Full Reset & Rebuild** | `uv run radar sync --days 365 --reset` | Clears all watermarks and recalculates the complete radar from scratch. |
-| **6. Fast Offline Mock Run** | `uv run radar sync --mock --ui` | Zero-token smoke test using deterministic mock fixtures, opens dashboard immediately. |
+| **6. Corpus Re-Evaluation** | `uv run radar reevaluate --provider agy --export` | Prunes low-traction legacy items, unifies fragmented themes, re-evaluates with real LLM, and exports `radar.json`. |
+| **7. Fast Offline Mock Run** | `uv run radar sync --mock --ui` | Zero-token smoke test using deterministic mock fixtures, opens dashboard immediately. |
 
 ---
 

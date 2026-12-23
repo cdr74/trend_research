@@ -450,3 +450,46 @@
   - Re-run pipeline evaluation to update `web/public/radar.json`, ensuring JQF is correctly positioned in `Test Synthesis`.
   - Verify static web compilation (`cd web && npm run build`).
   - *Acceptance Criteria:* 100% test integrity, JQF accurately placed in Test Synthesis on radar view, clean build.
+
+---
+
+## Milestone 15: Cross-Run Topic Unification, Maturity Gating, Macro Theme Collapse & Real LLM Re-Evaluation (Completed)
+**Goal:** Eliminate cross-run topic fragmentation (161 duplicate topics -> unified themes), enforce individual maturity gating so low-traction repos cannot piggyback into `Adopt`, upgrade `AgyCliProvider` embeddings and LLM concurrency for full real-LLM corpus re-evaluation, and deliver a 3-level granularity switcher (`Themes` | `Top Exemplars` | `All Signals`) with `(Theme, Ring)` macro blip collapse in the Web Dashboard.
+
+### Stories & Tasks:
+- [x] **M15-T1: Architectural Specification: Cross-Run Theme Unification & Macro Collapse (ADR-0030)**
+  - Run read-only empirical probes on PostgreSQL (`radar-postgres`) and `web/public/radar.json` to calibrate star/velocity percentiles and diagnose fragmentation.
+  - Author ADR-0030 specifying persistent topic hydration, individual `Adopt` maturity gating, non-degenerate feature-hashed embeddings, real LLM re-evaluation, and 3-level `(Theme, Ring)` UI collapse.
+  - *Acceptance Criteria:* ADR-0030 authored, empirically grounded, and approved by operator.
+- [x] **M15-T2: Persistent Topic Hydration & Name-Normalized Exemplar Consolidation (`convergence.py`, `repository.py`, `categorizer.py`, `config.py`)**
+  - Add `TopicConvergenceEngine.hydrate(topics, dossiers)` and async repository queries (`get_all_topics`, `get_all_dossiers_with_embeddings`, upsert `save_topic`) so incremental runs converge against existing PostgreSQL themes.
+  - Refactor `RadarCategorizer.consolidate_canonical_exemplars()` to group by normalized `topic_name` rather than fragmented `topic_id`, and tighten default `max_exemplars_per_topic` to `3`.
+  - Add unit tests verifying cross-run hydration prevents duplicate topics and consolidates fragmented IDs cleanly.
+  - *Acceptance Criteria:* `mypy --strict` and unit tests pass; duplicate `topic_id` proliferation eliminated.
+- [x] **M15-T3: Individual Item Maturity Gate for `Adopt` Ring (`categorizer.py`, `config.py`)**
+  - Add `velocity_consolidated_threshold = 100.0` (`RADAR_VELOCITY_CONSOLIDATED_THRESHOLD`) to `Settings`.
+  - Update `RadarCategorizer.determine_lifecycle()` and `calculate_validity_and_hype()` so GitHub repos require individual maturity (`stars >= 500` OR `velocity >= 100.0`) to earn `LifecycleStage.CONSOLIDATED` / `Adopt`, preventing sub-threshold repos from riding topic `corroboration_count >= 3`.
+  - Preserve `corroboration_count >= 3` consolidation path for `ACADEMIC_PEER_REVIEWED` (with reproducible benchmark) and `ENGINEERING_POST_MORTEM`.
+  - Add unit tests verifying 2-star/10-star repos in large topics route to `Trial`/`Assess` while 500+-star repos reach `Adopt`.
+  - *Acceptance Criteria:* Unit tests and golden benchmark pass cleanly with zero low-traction `Adopt` leakage.
+- [x] **M15-T4: Non-Degenerate `AgyCliProvider` Embeddings, Bounded Concurrency & Balanced `MockProvider` (`agy.py`, `mock.py`, `extractor.py`, `evaluator.py`, `config.py`)**
+  - Replace `AgyCliProvider.embed_text()` uniform scalar vector (`[val] * 1536`) with deterministic 1536-dim L2-normalized signed feature hashing over domain unigrams/bigrams.
+  - Add `llm_max_concurrency = 4` (`RADAR_LLM_MAX_CONCURRENCY`) and wire `asyncio.Semaphore` into `DeepExtractor.extract_batch()` and `MultiLensEvaluator.evaluate_batch()`.
+  - Expand `MockProvider` viability scoring across all 6 QE pillars so offline/mock runs produce balanced `Adopt` distributions.
+  - Add unit tests verifying `AgyCliProvider.embed_text()` produces distinct, deterministic, semantically correlated unit vectors and respects concurrency limits.
+  - *Acceptance Criteria:* Full test coverage, non-degenerate cosine similarity verified across distinct QE domains.
+- [x] **M15-T5: Corpus Pruning & Real LLM Re-Evaluation CLI (`radar reevaluate` in `cli.py`, `repository.py`)**
+  - Implement `radar reevaluate` command supporting `--prune-low-traction`, `--provider`, `--limit`, and `--export` to re-sieve legacy `< 25`-star GitHub items (`active = False`), unify fragmented `trend_topics`, re-evaluate qualified signals with a real LLM provider (`agy` / `gemini`), and export `radar.json` with `topic_summaries`.
+  - Add unit tests for `radar reevaluate` and `topic_summaries` bundle export.
+  - *Acceptance Criteria:* CLI command tested offline and validated against live PostgreSQL corpus.
+- [x] **M15-T6: Web Dashboard 3-Level Granularity Switcher & `(Theme, Ring)` Macro Blips (`web/src/`)**
+  - Implement `web/src/utils/themeAggregation.ts` aggregating filtered items into `ThemeBlip` records per `(topic_name, category, recommended_ring)` with strict native pillar isolation, count badge, deterministic hash coordinates, singleton handling, and monotonic dynamic `selectTopExemplars()` expansion ($|\text{Themes}| \le |\text{Top Exemplars}| \le |\text{All Signals}|$).
+  - Replace binary Executive/All toggle in `App.tsx` and `FilterSidebar.tsx` with 3-level switcher: `Themes` (default) | `Top Exemplars` | `All Signals`.
+  - Update `RadarChart.tsx`, `ClusterMap.tsx`, and `TableView.tsx` to render macro `(Theme, Ring)` blips/centroids/rows in `Themes` mode.
+  - Create `web/src/components/ThemeDetailModal.tsx` showing theme summary, pillar distribution, canonical implementations, full member list with drill-down into `ItemDetailModal`, and "View in Matrix Table" action.
+  - *Acceptance Criteria:* `cd web && npm run build` passes with zero TypeScript errors; Mutation Testing collapses to 1 Adopt macro blip with all language implementations accessible in modal.
+- [x] **M15-T7: Full Corpus Re-Evaluation, Verification & Documentation Parity**
+  - Run `uv run ruff check .`, `uv run mypy src tests`, `uv run pytest -v`, and `cd web && npm run build`.
+  - Execute `radar reevaluate --prune-low-traction --provider agy --export` against local PostgreSQL to regenerate unified topics, real LLM evaluations, and refreshed `web/public/radar.json` + `data/export/radar.json`.
+  - Verify balanced `Adopt` distribution across pillars and clean theme collapse; update `docs/USER_GUIDE.md` if needed.
+  - *Acceptance Criteria:* All CI checks pass, live `radar.json` shows unified themes and balanced multi-pillar `Adopt` ring.

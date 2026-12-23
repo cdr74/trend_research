@@ -52,12 +52,14 @@ class MultiLensEvaluator:
         cicd_weight: float = settings.cicd_weight,
         qe_weight: float = settings.qe_weight,
         system_prompt: str = DEFAULT_COMMITTEE_SYSTEM_PROMPT,
+        max_concurrency: int = settings.llm_max_concurrency,
     ) -> None:
         self.provider = provider
         self.security_weight = security_weight
         self.cicd_weight = cicd_weight
         self.qe_weight = qe_weight
         self.system_prompt = system_prompt
+        self.max_concurrency = max(1, max_concurrency)
 
     def _build_prompt(self, dossier: SignalDossier, topic: TrendTopic | None = None) -> str:
         """Construct the multi-perspective audit prompt."""
@@ -129,13 +131,25 @@ class MultiLensEvaluator:
         self,
         dossiers: Sequence[SignalDossier],
         topics: dict[UUID, TrendTopic] | None = None,
+        *,
+        continue_on_error: bool = False,
     ) -> list[EnterpriseEvaluation]:
-        """Concurrently evaluate a batch of signal dossiers."""
-        tasks = [
-            self.evaluate(
-                d,
-                topics.get(d.topic_id) if (topics and d.topic_id) else None,
-            )
-            for d in dossiers
-        ]
-        return list(await asyncio.gather(*tasks))
+        """Concurrently evaluate a batch of signal dossiers with bounded concurrency (ADR-0030)."""
+        semaphore = asyncio.Semaphore(self.max_concurrency)
+
+        async def _guarded_eval(d: SignalDossier) -> EnterpriseEvaluation | None:
+            async with semaphore:
+                try:
+                    return await self.evaluate(
+                        d,
+                        topics.get(d.topic_id) if (topics and d.topic_id) else None,
+                    )
+                except Exception as exc:
+                    if not continue_on_error:
+                        raise
+                    logger.warning("Stage 3 evaluation failed for '%s': %s", d.name, exc)
+                    return None
+
+        tasks = [_guarded_eval(d) for d in dossiers]
+        results = await asyncio.gather(*tasks)
+        return [ev for ev in results if ev is not None]
