@@ -132,7 +132,7 @@ flowchart TD
      - *Operational Feasibility (35%):* CI footprint, determinism, maintenance overhead.
      - *Technical Rigor (30%):* Empirical benchmarks vs synthetic marketing.
 4. **Stage 4: Radar Categorizer & Decision Rings:**
-   - **Adopt (Industry Standard):** High viability (≥ 0.80), low hype (≤ 0.30), proven artifact backing, and strictly consolidated production track record ($N \ge 3$ or stars ≥ 500). *Mandatory implementation review.*
+   - **Adopt (Industry Standard):** High viability (≥ 0.80), low hype (≤ 0.30), proven artifact backing, and strictly consolidated maturity (`stars ≥ 500` or `velocity ≥ 100.0` for open-source repos; $N \ge 3$ cross-channel corroboration for peer-reviewed papers and post-mortems). *Mandatory implementation review.*
    - **Trial (High-Confidence Pilot):** High viability (≥ 0.70), low-to-moderate hype (≤ 0.40) including promising emerging innovations. *Approved for sandboxed pilot evaluation.*
    - **Assess (Emerging / Exploratory):** Viability ≥ 0.45 or high engagement velocity (≥ 25.0). *Track for 6–18 month horizon; too early for production.*
    - **Hold (Prohibited / Flawed):** Viability < 0.45, excessive hype (> 0.60), superficial wrappers, or financial red flags.
@@ -162,9 +162,10 @@ uv run radar ui
 *Automatically validates database connectivity, synchronizes live signals into the web bundle, and launches the Vite dashboard on `http://localhost:5173`.*
 
 **Dashboard Capabilities:**
+- **3-Level Granularity Switcher:** Instant switching between **★ Themes** (default — 1 macro blip per `(Theme, Pillar, Ring)` cell with count badge and Theme Dossier modal), **◆ Top Exemplars** (monotonic top 3 diverse tools per active cell), and **🌐 All Signals** (full corpus).
 - **Dual-Track Switcher:** One-click filtering between **All Tracks**, **Software Testing (Deterministic)**, and **AI Evaluation (Non-Deterministic)** with reactive signal counters.
-- **4 Analytical Views:** Polar Radar Quadrant, Filterable Matrix Table (with Track column), Scatter Matrix (Viability vs Hype), and Semantic 2D UMAP Cluster Map.
-- **Search Omnibar:** Instant client-side search supporting structured tokens (`track:testing`, `track:evaluation`, `ring:Adopt`, `viability:>0.8`).
+- **3 Responsive Analytical Views:** Full-viewport Polar Radar Quadrant (with `getScreenCTM` pan & zoom), Filterable Matrix Table (with Track & Theme columns), and Semantic 2D UMAP Cluster Map.
+- **Search Omnibar:** Instant client-side search supporting structured tokens (`track:testing`, `track:evaluation`, `ring:Adopt`, `theme:<name>`, `viability:>0.8`).
 
 ### 3. CLI Intelligence Queries
 ```bash
@@ -189,7 +190,7 @@ uv run radar sync --days 365 --limit-per-source 50 --reset --ui
 
 ### 5. Hermetic Verification Suite
 ```bash
-# Run 155 unit & integration tests offline in ~18 seconds
+# Run 183 unit & integration tests offline in ~18 seconds
 uv run pytest -v
 
 # Run strict type checking and linting

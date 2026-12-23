@@ -94,12 +94,12 @@ flowchart LR
 ```
 
 ### 4.1 Corroboration Mechanics
-When a signal is processed, the system queries historical dossiers in `pgvector`:
-1. **Convergence Condition:** If an ingested signal shares semantic similarity $\ge 0.65$ (calibrated via ADR-0023, bounded $\le 12$ active themes) with existing dossiers from **different source channels or distinct authors**, the items are linked to a shared `TrendTopic`.
-2. **Corroboration Factor:**
+Before processing an incremental batch, `TopicConvergenceEngine.hydrate()` preloads persisted `TrendTopic` centroids and embedded `SignalDossier` vectors from PostgreSQL so consecutive runs converge into existing themes without creating duplicate topic IDs (ADR-0030):
+1. **Convergence Condition:** If an ingested signal shares semantic similarity $\ge 0.65$ (calibrated via ADR-0023, guarded by a $\ge 0.50$ condensation floor via ADR-0029) with existing dossiers or topic centroids, the items are linked to a shared `TrendTopic`.
+2. **Corroboration Factor & Individual Maturity Gate:**
    $$C_{\text{factor}} = \min\left(1.0, \frac{N_{\text{sources}}}{4}\right)$$
-   A positive bonus ($+0.10$ to $+0.30$) is awarded to Signal Validity based on independent source convergence.
-3. **Wrapper Penalty:** If similarity $> 0.88$ with an existing tool/paper but the new submission introduces no new code, dataset, or empirical mechanism, a $-0.20$ wrapper deduction is applied.
+   A positive bonus ($+0.25$) is awarded to Signal Validity based on independent source convergence (dampened to $+0.10$ for low-traction open-source repos below 500 stars and 25.0 velocity). Open-source repos require individual maturity (`stars >= 500` or `velocity >= 100.0`) to earn `Consolidated` / `Adopt` status (ADR-0030).
+3. **Wrapper Penalty:** If similarity $> 0.88$ with an existing tool/paper but the new submission introduces no new code, dataset, or empirical mechanism (excluding engineering post-mortems), a $-0.20$ wrapper deduction is applied.
 
 ---
 
@@ -164,10 +164,11 @@ The reference profile categorizes SDLC Quality Engineering into 6 pillars:
 
 ## 8. Presentation & Delivery Architecture
 
-1. **Versioned Dataset (`radar.json`):** Self-contained JSON export containing active items, corroborating source counts, velocity metrics, lifecycle stages, and 2D UMAP projection coordinates.
+1. **Versioned Dataset (`radar.json`):** Self-contained JSON export containing active items, synthesized `topic_summaries`, corroborating source counts, velocity metrics, lifecycle stages, canonical exemplar flags, and aligned 2D UMAP projection coordinates.
 2. **Interactive Web Application (`web/`):**
-   - Quad-Quadrant / Multi-Ring Radar with zoomable blips.
-   - Matrix Table with instant search, sorting, and deep dossier inspection.
-   - Multi-Criteria Sidebar Filters (Rings, Categories, Evidence Tiers, Viability / Hype sliders, Lifecycle stage).
-   - Topic Cluster View showing interconnected corroborating sources.
+   - **3-Level Granularity Switcher:** **★ Themes** (1 macro blip per `(Theme, Pillar, Ring)` cell with `ThemeDetailModal` drill-down), **◆ Top Exemplars** (monotonic top 3 diverse exemplars per active cell), and **🌐 All Signals**.
+   - **Responsive Polar Radar Quadrant:** Full-viewport SVG canvas with `getScreenCTM()` pan/zoom, scale-invariant typography, and strictly slice-bounded deterministic blip layout.
+   - **Matrix Table:** Consolidated `(Theme, Pillar, Ring)` view in Themes mode or full sortable/filterable signal grid with deep dossier inspection.
+   - **Multi-Criteria Sidebar Filters:** Dual-Track switcher, Dynamic Themes, Rings, QE Pillars, Evidence Tiers, Viability / Hype / Velocity sliders, and token Search Omnibar.
+   - **Semantic Cluster Map:** Full-viewport 2D UMAP spatial canvas with pan/zoom and theme centroids.
 3. **Bi-Weekly Intelligence Digest:** Automated Markdown report summarizing new entrants, ring migrations, and rising trend topics.

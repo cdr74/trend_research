@@ -54,8 +54,8 @@ flowchart TD
     end
 
     subgraph S4["4. Web UI 3-Level Granularity Switcher"]
-        UI1["★ Themes (Default)\n1 Macro Blip per (Theme, Ring)\nDominant Pillar + Count Badge\n-> ThemeDetailModal"]
-        UI2["◆ Top Exemplars\n2-3 Canonical Tools / Theme\n(~20-30 Individual Blips)"]
+        UI1["★ Themes (Default)\n1 Macro Blip per (Theme, Pillar, Ring)\nStrict Native Pillar Isolation + Count Badge\n-> ThemeDetailModal"]
+        UI2["◆ Top Exemplars\nMonotonic Top 3 Diverse Tools\nper Active (Theme, Pillar, Ring)"]
         UI3["🌐 All Signals\nFull Active Corpus"]
     end
 
@@ -102,26 +102,27 @@ flowchart TD
     2. Clear/rebuild fragmented `trend_topics` via a clean unified pass of `TopicConvergenceEngine`.
     3. Re-run Stage 2–4 with the configured LLM provider (defaulting to `settings.llm_provider`, supporting `--provider agy` / `gemini` / `mock`), persist updates, and export fresh `web/public/radar.json` + `data/export/radar.json`.
 
-### 4. Web Dashboard 3-Level Granularity Switcher & `(Theme, Ring)` Macro Blips (`web/src/`)
+### 4. Web Dashboard 3-Level Granularity Switcher, `(Theme, Pillar, Ring)` Macro Blips & Responsive Canvas (`web/src/`)
 - **Granularity Modes (`GranularityMode = "themes" | "exemplars" | "all"`):**
   - Replace the binary `Executive Radar` / `All Signals` switcher in [`App.tsx`](file:///home/chris/dev/trend_research/web/src/App.tsx#L230-L254) and the sidebar checkbox in [`FilterSidebar.tsx`](file:///home/chris/dev/trend_research/web/src/components/FilterSidebar.tsx#L93-L108) with a unified 3-level control:
     1. **`★ Themes` (Default):** Dynamically collapses the currently filtered `RadarItem[]` into **one `ThemeBlip` per `(topic_name, category, recommended_ring)` cell**, preserving strict native pillar isolation (ADR-0029) so toggling one pillar never mutates or teleports blips in another pillar.
     2. **`◆ Top Exemplars`:** Dynamically expands each active `(Theme, Pillar, Ring)` group into its **top 3 diverse exemplars** (ranked by canonical status, viability, logarithmic velocity, and distinct org namespace), guaranteeing strict per-cell monotonicity ($|\text{Themes}| \le |\text{Top Exemplars}| \le |\text{All Signals}|$) across any Pillar, Ring, Track, or search filter.
     3. **`🌐 All Signals`:** Displays every individual active signal matching active filters.
-- **`(Theme, Ring)` Aggregation Rules (`web/src/utils/themeAggregation.ts`):**
-  - Group filtered items by `(topic_name || "Independent Innovation", recommended_ring)`.
-  - **Singleton handling:** If a `(Theme, Ring)` group contains only 1 item (or falls in `"Independent Innovation"`), display the item's own name (or keep independent singletons distinct so unrelated items are never falsely merged under one label).
-  - **Dominant QE Pillar:** Assign the mode (most frequent `category`) among members of that `(Theme, Ring)` group, breaking ties by highest `viability_score` member. Store the full `categoryCounts` breakdown for inspection.
-  - **Aggregate Metrics:** `maxViability`, `medianViability`, `medianHype`, `totalCorroboration` (unique `corroborating_sources` count across members), `canonicalMembers` (top canonical items sorted by viability & velocity), and `allMembers`.
-  - **Deterministic Spatial Stability (Scale-Density Invariant):** Compute macro blip coordinates using FNV-1a hash of `theme::${topic_name}::${recommended_ring}` so positions remain invariant across filter toggles and 10× volume.
+- **`(Theme, Pillar, Ring)` Aggregation Rules (`web/src/utils/themeAggregation.ts`):**
+  - Group filtered items by `(topic_name || "Independent Innovation", category, recommended_ring)`.
+  - **Singleton handling:** If a `(Theme, Pillar, Ring)` group contains only 1 item (or falls in `"Independent Innovation"`), display the item's own name (and keep independent singletons distinct so unrelated items are never falsely merged under one label).
+  - **Strict Native Pillar Preservation:** Each macro blip inherits the exact `category` of its cell (zero cross-pillar merging or tie-breaking).
+  - **Aggregate Metrics:** `maxViability`, `medianViability`, `medianHype`, `totalCorroboration` (unique `corroborating_sources` count across members), `canonicalMembers` (top 3 namespace-diverse exemplars matching `◆ Top Exemplars`), and `allMembers`.
+  - **Deterministic Spatial Stability (Scale-Density Invariant):** Compute macro blip coordinates using FNV-1a hash of `theme::${topic_name}::${category}::${recommended_ring}` with strictly unsigned bitwise right shift (`hash >>> 8`) so every blip stays bounded within `[-18°, +18°]` of its `±30°` pillar wedge.
 - **Visual & Interactive Ergonomics:**
-  - **`RadarChart.tsx`:** In `Themes` mode, render macro blips with a subtle outer ring and an inline member-count pill badge (e.g. `12`) when `memberCount > 1`. Tooltip displays theme summary, top 3 canonical tools, member count, and median viability/hype.
+  - **Responsive Full-Viewport SVG & `getScreenCTM()` Pan/Zoom (`RadarChart.tsx`, `ClusterMap.tsx`, `useZoomPan.ts`):** Replace fixed `800×800` / `760×560` SVG dimensions with full-width, viewport-tall responsive containers (`h-[calc(100vh-165px)]` / `h-[calc(100vh-270px)]`) using `preserveAspectRatio="xMidYMid meet"` and native `svg.getScreenCTM()` coordinate transforms so cursor-centered zoom, 1:1 drag pan, and floating tooltips remain pixel-accurate across laptop, 1440p, and 4K displays.
+  - **`RadarChart.tsx`:** In `Themes` mode, render macro blips with a subtle outer ring and an inline member-count pill badge (e.g. `11`) when `memberCount > 1`. Tooltip displays theme summary, top 3 canonical tools, member count, and median viability/hype.
   - **`ThemeDetailModal.tsx`:** Clicking a macro blip opens a structured Theme Dossier showing:
-    - Theme title, Ring badge, dominant Pillar + cross-pillar distribution chips, aggregate score cards, and synthesized summary (exported in `radar.json` `topic_summaries` map).
+    - Theme title, Ring badge, Pillar badge, aggregate score cards, and synthesized summary (exported in `radar.json` `topic_summaries` map).
     - **Canonical Implementations** cards (tool name, pillar, viability, velocity, external link, click to open full `ItemDetailModal`).
-    - **All Member Signals (`N`)** scrollable list with click-to-inspect and a **"View in Matrix Table"** button that switches to `Matrix Table` in `All Signals` mode filtered to that theme & ring.
-  - **`ClusterMap.tsx`:** In `Themes` mode, plot theme-ring centroids (`mean(cluster_x)`, `mean(cluster_y)`) with radius scaled logarithmically by member count; clicking opens `ThemeDetailModal`.
-  - **`TableView.tsx`:** In `Themes` mode, display one consolidated row per `(Theme, Ring)` showing member count, canonical tool previews, aggregate viability/hype, and click-to-inspect `ThemeDetailModal` (while `Top Exemplars` and `All Signals` retain the existing per-item matrix).
+    - **All Member Signals (`N`)** scrollable list with click-to-inspect and a **"Open Full Theme in Matrix Table"** button that switches to `Matrix Table` in `All Signals` mode filtered to that theme.
+  - **`ClusterMap.tsx`:** In `Themes` mode, plot theme centroids (`mean(cluster_x)`, `mean(cluster_y)`) with radius scaled logarithmically by member count; clicking opens `ThemeDetailModal`.
+  - **`TableView.tsx`:** In `Themes` mode, display one consolidated row per `(Theme, Pillar, Ring)` showing member count, canonical tool previews, aggregate viability/hype, and click-to-inspect `ThemeDetailModal` (while `Top Exemplars` and `All Signals` retain the existing per-item matrix).
 
 ---
 
@@ -129,7 +130,7 @@ flowchart TD
 
 | Trade-Off / Risk | Failure Mode | Mitigation |
 | :--- | :--- | :--- |
-| `(Theme, Ring)` macro blips collapse individual tool names on the default chart | Operators looking immediately for a specific tool (e.g. `pitest`) may not see its name on the chart surface | Omnibar search matches member tool names inside `ThemeBlip`s and highlights matching themes; switching to `Top Exemplars` or `All Signals` is one click away |
+| `(Theme, Pillar, Ring)` macro blips collapse individual tool names on the default chart | Operators looking immediately for a specific tool (e.g. `pitest`) may not see its name on the chart surface | Omnibar search matches member tool names inside `ThemeBlip`s and highlights matching themes; switching to `Top Exemplars` or `All Signals` is one click away |
 | Stricter `Adopt` maturity gate (`stars >= 500` or `vel >= 100`) | Brand-new breakthrough OSS tools cannot reach `Adopt` immediately | By design (ADR-0022): `Adopt` is reserved for battle-tested industry standards; promising new tools land in `Trial` or `Assess` |
 | Real LLM re-evaluation via `agy` across ~200+ active signals | Slow wall-clock time or transient CLI timeouts | Bounded `asyncio.Semaphore` (`llm_max_concurrency = 4`), Stage 1 pruning drops ~123 low-traction repos first, and `radar reevaluate` persists per-item progress cleanly |
 | Signed feature hashing in `AgyCliProvider.embed_text()` | Lexical rather than deep neural embeddings (synonyms like "fault injection" vs. "mutation" rely on shared context claims) | Stage 2 `DeepExtractor` emits rich technical claims & domain terminology before embedding; users with `GEMINI_API_KEY` or Ollama can switch `RADAR_EMBEDDING_PROVIDER` for neural embeddings |

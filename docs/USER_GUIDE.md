@@ -102,6 +102,9 @@ The platform is designed around a **local-first, on-demand execution model**:
    | `GITHUB_TOKEN` | Optional GitHub PAT (avoids public rate limits) | `ghp_...` |
    | `RADAR_INITIAL_LOOKBACK_DAYS` | Default lookback for first-time sync | `365` |
    | `RADAR_WATERMARK_BUFFER_DAYS` | Overlap safety buffer for delta queries | `2` |
+   | `RADAR_LLM_MAX_CONCURRENCY` | Max concurrent LLM calls during batch extraction/evaluation | `4` |
+   | `RADAR_VELOCITY_CONSOLIDATED_THRESHOLD` | Velocity floor for OSS repos without ≥ 500 stars to reach Consolidated | `100.0` |
+   | `RADAR_MAX_EXEMPLARS_PER_TOPIC` | Max canonical exemplars elected per unified theme | `3` |
 
 4. **Local Database & Container Lifecycle:**
    Radar uses PostgreSQL 16 + pgvector declared in `compose.yaml`.
@@ -460,12 +463,15 @@ npm run dev
 Open **`http://localhost:5173`** in your browser.
 
 #### 3. Dashboard Features & Views:
-- **Executive Radar vs. All Signals Perspective Switcher (ADR-0028):** Prominent pill toggle in the sub-header allowing operators to switch between **Executive Radar (Top Canonical Exemplars)** and **Full Intelligence (All Signals)**. In Executive Mode, the radar displays the top 3–5 industry standard frameworks per dynamic theme (e.g. Pitest for JVM, Stryker for TS/.NET, Mutant for Ruby) and rolls the long-tail of plugins and coursework repos into corroborating evidence attached to each exemplar.
+- **3-Level Granularity Switcher (ADR-0030):** Unified switcher in the sub-header and sidebar allowing operators to zoom cleanly from macro strategy to raw telemetry with strict per-cell monotonicity ($|\text{Themes}| \le |\text{Top Exemplars}| \le |\text{All Signals}|$):
+  - **★ Themes (Default):** Collapses each dynamic theme into **1 macro blip per `(Theme, Pillar, Ring)` cell** with a member-count badge, preserving strict native pillar isolation (toggling one pillar never mutates or teleports blips in another). Clicking a macro blip opens the **Theme Dossier Modal** listing its synthesized summary, top canonical implementations, full member drill-down, and one-click Matrix Table inspection.
+  - **◆ Top Exemplars (`Top 3`):** Dynamically expands each active `(Theme, Pillar, Ring)` cell into up to **3 diverse top exemplars** (ranked by canonical status, viability, logarithmic velocity, and distinct org namespaces).
+  - **🌐 All Signals:** Displays every individual evaluated signal matching the active filters.
 - **Dual-Track Domain Switcher:** Sub-header tab bar allowing instant switching between **All Tracks**, **Software Testing (Deterministic)**, and **AI Evaluation (Non-Deterministic)** with live signal counts.
-- **Radar Quadrant View:** Polar visualization across 4 concentric rings (Adopt, Trial, Assess, Hold) partitioned into 6 Software Quality Engineering pillars. Features **smooth mouse-wheel zoom, click-and-drag pan**, and floating HUD controls (`[+]`, `[-]`, `[Reset]`) to inspect dense clusters without label overlap.
-- **Matrix Table View:** Comprehensive tabular data grid with column header click-sorting, inline dropdown filters, and dedicated **Track** and **Theme** badges. Click any row to expand the Committee Audit Drawer.
-- **Semantic Cluster View:** 2D interactive spatial canvas projecting 1536-dimensional embeddings into 2D space using UMAP. Equipped with full **mouse-wheel zoom and drag-to-pan** to explore co-located entity clusters.
-- **Minimum Velocity Floor & Curation Sidebar Controls:** Fine-grained sliders for Viability, Anti-Hype ceiling, and Community Velocity Floor ($\ge 0$ to $\ge 100$) plus an explicit Canonical Exemplar checkbox in the filter sidebar.
+- **Responsive Radar Quadrant View:** Full-viewport polar visualization across 4 concentric rings (Adopt, Trial, Assess, Hold) partitioned into 6 Software Quality Engineering pillars. Scales dynamically to fill large/ultrawide monitors with **exact `getScreenCTM()` cursor-centered wheel zoom, 1:1 click-and-drag pan**, floating HUD controls (`[+]`, `[-]`, `[Reset]`), and strictly bounded deterministic blip placement inside each pillar slice.
+- **Matrix Table View:** Comprehensive tabular data grid displaying consolidated `(Theme, Pillar, Ring)` rows in **Themes** mode or full sortable/filterable per-signal rows with **Track** and **Theme** badges in **Top Exemplars** / **All Signals** modes.
+- **Responsive Semantic Cluster View:** Full-viewport 2D interactive spatial canvas projecting 1536-dimensional embeddings via UMAP (showing log-scaled theme centroids in **Themes** mode and individual points otherwise) with mouse-wheel zoom and drag-to-pan.
+- **Minimum Velocity Floor & Sidebar Controls:** Fine-grained sliders for Viability, Anti-Hype ceiling, and Community Velocity Floor ($\ge 0$ to $\ge 100$), dynamic theme filter list, and the 3-level **Radar Granularity** selector.
 - **Search Omnibar:** Instant client-side search supporting structured tokens (`track:testing`, `track:evaluation`, `ring:Adopt`, `viability:>0.8`, `theme:<name>`, `risk:egress`) and plain keywords.
 
 #### 4. Live Access on GitHub Pages (Zero Installation)
@@ -507,7 +513,7 @@ Every evaluated signal is categorized into one of four rings reflecting executiv
 
 | Ring | Financial Enterprise Posture | Criteria & Viability Standard | Recommended Action |
 | :--- | :--- | :--- | :--- |
-| **Adopt** | **Established (MUST LOOK / DEPLOY)** | Viability $\ge 0.80$, Hype $\le 0.30$, strictly Consolidated lifecycle ($N \ge 3$ or stars $\ge 500$), zero compliance blockers | Immediate production implementation in target enterprise workflows. |
+| **Adopt** | **Established (MUST LOOK / DEPLOY)** | Viability $\ge 0.80$, Hype $\le 0.30$, strictly Consolidated lifecycle (OSS repos: `stars >= 500` or `velocity >= 100.0`; academic/post-mortem: $N \ge 3$ corroboration), zero compliance blockers | Immediate production implementation in target enterprise workflows. |
 | **Trial** | **High-Confidence Pilot** | Viability $\ge 0.70$, Hype $\le 0.40$ (including high-viability emerging innovations) | Approved for sandboxed, non-critical internal banking applications or staging pipelines. |
 | **Assess** | **Emerging (TEAM SHOULD TRACK)** | Viability $\ge 0.45$ or Velocity $\ge 25.0$; novel agent/eval proof | Track evolution for 6–18 month horizon; too early to experiment in-bank. |
 | **Hold** | **Prohibited / High Risk** | Viability $< 0.45$, excessive hype ($> 0.60$), superficial wrapper, or prohibitive security risk | Avoid. Incompatible with financial regulations, superficial wrapper, or unverified claims. |
@@ -539,7 +545,7 @@ $$E_v = 0.35 \cdot S_{\text{sec}} + 0.35 \cdot S_{\text{ops}} + 0.30 \cdot S_{\t
 Before submitting changes or creating pull requests, execute the automated test and lint suite:
 
 ```bash
-# 1. Run all unit and integration tests hermetically (155 tests, ~18 seconds):
+# 1. Run all unit and integration tests hermetically (183 tests, ~18 seconds):
 uv run pytest -v
 
 # 2. Check code style and formatting:
