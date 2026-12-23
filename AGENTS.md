@@ -41,3 +41,20 @@
 - **Scale-Density by Default:** All UI visual components must be specified and verified to remain legible, responsive, and spatially stable under $10\times$ volume ($N \ge 300$). Spatial blip positioning must rely on invariant item identity hashes rather than transient array indices.
 - **Traceable Commits:** All git commits must adhere to Conventional Commits and explicitly reference the corresponding ADR and Backlog task ID:
   `feat(domain): implement signal scoring schemas (Ref: ADR-0004, Backlog M1-T3)`
+
+---
+
+## 4. Pre-Commit & Release Documentation Parity Gate (Hard Block)
+
+Before executing **any** `git commit`, `git push`, or release merge, the agent **must** complete all four checks in order:
+
+1. **Full Code Verification:** Confirm `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src tests`, `uv run pytest -v`, and `cd web && npm run build` all pass cleanly.
+2. **Mandatory Documentation Parity Audit:** Inspect the full `git diff --stat` and audit **every** living Markdown document affected by the changes (including any late UI/behavioral tweaks made during review):
+   - `README.md` (overview, thresholds, dashboard capabilities, test count, ADR & milestone indexes)
+   - `docs/USER_GUIDE.md` (CLI flags/commands, `.env` variables, UI views/controls, scoring tables)
+   - `docs/design/architecture.md` (pipeline stages, clustering/gating rules, presentation layer)
+   - `docs/BACKLOG.md` (task descriptions and completion status)
+   - Active `docs/adr/XXXX-*.md` (full body, Mermaid diagrams, and trade-offs—not just the top summary)
+   - `docs/data_sources.md` (whenever `data/seeds/sources.yaml` changes)
+3. **Working-Tree & Artifact Integrity:** Verify `git status` contains zero unintended mutations and that `web/public/radar.json` was not clobbered by offline/mock test runs.
+4. **Single Coherent Commit Scope:** Include all required documentation updates **in the same commit (or prior to push/release)**—never push a feature or release commit first and patch docs afterward.
